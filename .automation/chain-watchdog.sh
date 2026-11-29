@@ -137,9 +137,14 @@ elif chain_done "$TODAY"; then
   FAILED=$(grep -c '\[저녁체인\].*🔴' "$LOG_DIR/20${TODAY}.log" 2>/dev/null) || FAILED=0
   [ "${FAILED:-0}" -gt 0 ] 2>/dev/null \
     && PROBLEMS+=("체인 단계 ${FAILED}개 실패 — grep 🔴 .automation/logs/20${TODAY}.log")
-  # 배터리로 돌았으면 느렸든 아니든 알린다. 원인이 사람 손에 있는 유일한 고장이다.
-  grep -q '배터리 구동' "$LOG_DIR/20${TODAY}.log" 2>/dev/null \
-    && PROBLEMS+=("체인이 배터리로 돌았다 — 자기 전에 전원을 꽂아야 한다")
+  # 배터리로 돌았는데 **절전 잠금도 못 걸었으면** 알린다 — 그때는 다음 날 또 기어간다.
+  # 🔴 2026-11-29 잠금이 걸린 날까지 알리던 걸 바꿨다. 11/28 은 배터리로 23분에 정상
+  # 완주했는데(평소와 같다) 🚨 가 나가 KAN-19 가 하루 더 열려 있었다. 잠금이 걸려도
+  # 느렸다면 위의 "느린 체인" 검사가 따로 잡는다.
+  if grep -q '배터리 구동' "$LOG_DIR/20${TODAY}.log" 2>/dev/null \
+     && ! grep -q '절전 잠금 (disablesleep 1)' "$LOG_DIR/20${TODAY}.log" 2>/dev/null; then
+    PROBLEMS+=("체인이 배터리로 돌았고 절전 잠금도 실패했다 — sudoers(/etc/sudoers.d/quant-auto-pmset) 확인, 또는 전원을 꽂을 것")
+  fi
 elif chain_running; then
   START=$(grep -m1 '\[저녁체인\] 시작' "$LOG_DIR/20${TODAY}.log" 2>/dev/null \
           | sed -n 's/^=== \([0-9-]* [0-9:]*\) .*/\1/p')

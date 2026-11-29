@@ -1,3 +1,23 @@
+# quant_auto — Daily Market-Research Pipeline
+
+A personal research system I have run every trading morning since August 2026. A scheduled chain collects newsletters and market data, builds screens and a model book, writes **today's conclusion**, and sends it to Slack before the market opens — then checks that every step actually ran.
+
+**What's inside**
+- **Daily chain (launchd, 06:00 + 07:30 backup):** newsletter ingestion (Gmail IMAP) → market snapshot (yfinance + gs-quant analytics: rotation, a 206-stock small/mid-cap screen, a 6-stock model book with sector caps and inverse-vol weights) → LLM second opinion → daily conclusion → team dashboard → event alerts → health check
+- **Observability:** lock files, per-step timeouts, a 14:00 watchdog that opens and closes Jira incidents, and a log of every failure mode I hit (silent launchd failures, `set -e` + `pipefail`, stale holiday data)
+- **Paper tracking:** the pipeline records what it said each day and grades itself — the only bias-free track record
+- **Research (`ml/`):** leakage-free panels, time-ordered CV, cost-aware evaluation and an experiment ledger. Headline sentiment (DistilBERT vs. a 78-word lexicon), post-earnings drift, and 10-K/10-Q text change — results are reported even when they are negative
+- **Tooling:** local PostgreSQL copy of the data, a FastAPI read layer with pytest on synthetic data and GitHub Actions CI, Bruno request collections
+- **Research wiki (`wiki/`):** an LLM-maintained knowledge base (Karpathy LLM-wiki pattern) holding competition rules, advisor notes, decision and question logs, and measured results
+
+**Stack:** Python · Shell · launchd · yfinance · gs-quant · PyTorch · PostgreSQL · FastAPI · GitHub Actions · Slack / Jira APIs
+
+Built alongside the Bloomberg Global Trading Challenge 2026; see also [risk-lab](https://github.com/Giana0412/risk-lab).
+
+---
+
+> The operating manual below is in Korean. / 아래는 운영 문서(한국어)입니다.
+
 # quant_auto — 개인 시장 자동화
 
 매일 아침 뉴스레터·시장 데이터를 모아 **오늘의 결론**을 써서 Slack `#quant-brief` 로 보내는 파이프라인과,

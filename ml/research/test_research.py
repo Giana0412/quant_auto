@@ -442,3 +442,73 @@ def test_lazy_overlap_portfolio():
     # 과거 수익과만 상관된 신호
     D["s_lag"] = D.groupby("ticker")["y_ex"].shift(1)
     assert abs(lp.overlap_ls(D.dropna(subset=["s_lag"]), "s_lag", 1)["ls"].mean()) < 0.004
+
+
+# ── 위험 기반 비중 (riskport) ────────────────────────────────────────────────
+
+def test_riskport_lookback_no_lookahead():
+    """공분산 창은 t 종가까지만: t 이후 행을 바꿔도 창이 같고, 길이 252, 마지막 행이 t."""
+    from research import riskport as rp
+    rng = np.random.default_rng(1)
+    R = rng.normal(0, 0.01, (400, 5))
+    t = 300
+    a = rp.lookback(R, t).copy()
+    R2 = R.copy()
+    R2[t + 1:] = 99.0
+    assert a.shape == (252, 5) and np.array_equal(a, rp.lookback(R2, t)) and np.array_equal(a[-1], R[t])
+    with pytest.raises(ValueError):
+        rp.lookback(R, 100)
+
+
+def test_riskport_weights_sum_to_one():
+    from research import riskport as rp
+    w = rp.inv_vol(np.array([0.01, 0.02, 0.04]))
+    assert abs(w.sum() - 1) < 1e-12 and w[0] > w[1] > w[2] and np.allclose(w[0] / w[1], 2)
+    with pytest.raises(ValueError):
+        rp.inv_vol(np.array([0.01, 0.0]))
+
+
+def test_riskport_optimizers_valid():
+    """MV-LW(상한 5%) · HRP · ERC: 합 1, 비음수, MV 는 5% 이하 — 분산이 큰 종목은 덜 담는다."""
+    pytest.importorskip("skfolio")
+    from research import riskport as rp
+    rng = np.random.default_rng(2)
+    sd = np.linspace(0.005, 0.03, 60)
+    X = rng.normal(size=(252, 60)) * sd
+    for nm in ("MV-LW", "HRP", "ERC"):
+        w = rp.optimize(nm, X)
+        assert abs(w.sum() - 1) < 1e-8 and w.min() >= 0, nm
+        assert w[:20].sum() > w[-20:].sum(), nm                       # 저변동 쪽이 더 큼
+    assert rp.optimize("MV-LW", X).max() <= 0.05 + 1e-6
+
+
+def test_riskport_simulate_cost_and_drift():
+    """비용 = bps × Σ|Δw| 를 구간 첫날에서 뺀다. 같은 비중 유지면 두 번째 리밸런스 교체율은 표류분뿐이고,
+    한 종목 100% → 다른 종목 100% 는 Σ|Δw| = 2. 수익 NaN 은 0."""
+    from research import riskport as rp
+    R = np.zeros((10, 2))
+    R[1:5, 0] = 0.10                      # 종목 0 이 4일 +10%
+    R[5:, 1] = np.nan                     # 종목 1 은 가격 끊김
+    W = [np.array([0.5, 0.5]), np.array([0.5, 0.5])]
+    g, first, turn = rp.simulate(R, [0, 4], W, 9)
+    assert len(g) == 9 and list(first) == [0, 4]
+    assert turn[0] == pytest.approx(1.0)                              # 현금에서 진입
+    w_drift = np.array([0.5 * 1.1 ** 4, 0.5]); w_drift /= w_drift.sum()
+    assert turn[1] == pytest.approx(np.abs(np.array([0.5, 0.5]) - w_drift).sum())
+    net = rp.net_returns(g, first, turn, 10)
+    assert net[0] == pytest.approx(g[0] - 10e-4 * 1.0) and net[4] == pytest.approx(g[4] - 10e-4 * turn[1])
+    assert np.allclose(np.delete(net, first), np.delete(g, first))
+    _, _, t2 = rp.simulate(R, [0, 4], [np.array([1.0, 0.0]), np.array([0.0, 1.0])], 9)
+    assert t2[1] == pytest.approx(2.0)
+
+
+def test_riskport_bootstrap_detects_and_nulls():
+    from research import riskport as rp
+    rng = np.random.default_rng(3)
+    e = rng.normal(0.0004, 0.01, 2000)
+    same = e + rng.normal(0, 0.001, 2000)                              # 거의 같은 수익 → 차이 0 근처
+    assert rp.boot_sr_diff(same, e, B=1000)["p"] > 0.05
+    better = e + 0.0015                                                # 일 15bp 더 → 큰 차이
+    assert rp.boot_sr_diff(better, e, B=1000)["p"] < 0.02
+    b = rp.boot_sr_diff(same, e, B=500, seed=5)
+    assert b == rp.boot_sr_diff(same, e, B=500, seed=5)                # 시드 고정 재현

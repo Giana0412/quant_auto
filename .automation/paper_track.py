@@ -30,7 +30,8 @@
 (§market_metrics screen_universe 주석).
 
 ── 어떻게 ────────────────────────────────────────────────────────────────
-record: 오늘 모델 북(수비형)과 집중 북(공격형)을 **비중까지 그대로** 스냅샷한다.
+record: 오늘 모델 북을 **비중까지 그대로** 스냅샷한다. 2026-11-29 부터 모델 북은 스크리닝 필터를
+        통과한 전 종목 동일가중(kind=equal_weight)이다 — 그 전 기록은 kind=defensive(순위 상위 6종목).
 score : 과거 스냅샷을 오늘 가격으로 다시 재서 **벤치마크 대비** 성과를 낸다.
 
 🔴 **북을 만든 날의 가격으로 진입했다고 가정한다.** 실제 체결이 아니므로
@@ -55,8 +56,8 @@ import pandas as pd
 import yfinance as yf
 
 from market_metrics import (
-    BENCH, BOOK_N, EXTRA, SECTOR_CAPS, SECTOR_RULES, STOP_FROM_ENTRY,
-    STOP_FROM_PEAK, TAKE_PROFIT, build_book, fetch, screen, screen_universe,
+    BENCH, EXTRA, SECTOR_RULES, STOP_FROM_ENTRY,
+    STOP_FROM_PEAK, TAKE_PROFIT, equal_weight_book, fetch, screen, screen_universe,
 )
 
 LOG = Path("personal/10-market/_paper/book-log.jsonl")
@@ -104,9 +105,10 @@ def cmd_record():
         print("스크리닝 결과가 없다", file=sys.stderr)
         return 1
 
-    sector_of = {s: rec["sector"] for s, rec in src.items()}
-    weights, _, _ = build_book(px, b, allr, n=BOOK_N,
-                               sector_caps=SECTOR_CAPS, sector_of=sector_of)
+    # 🔴 2026-11-29: 순위 상위 6종목(build_book)이 아니라 필터 통과 전 종목 동일가중을 기록한다
+    # (§market_metrics.screen 주석 · ml/pead/swap.py — 어떤 순위 신호도 동일가중을 못 넘었다).
+    # kind 를 바꿔 예전 'defensive' 기록과 섞이지 않게 한다.
+    weights = equal_weight_book(allr, px)
     if not weights:
         print("북을 못 만들었다", file=sys.stderr)
         return 1
@@ -124,21 +126,19 @@ def cmd_record():
     rec = dict(
         date=price_date,
         run_date=date.today().isoformat(),   # 언제 돌았는지는 따로 남긴다
-        kind="defensive",
-        book={s: round(w, 4) for s, w in weights.items()},
+        kind="equal_weight",
+        book={s: round(w, 6) for s, w in weights.items()},   # 동일가중 1/198 을 4자리로 자르면 합이 101% 가 된다
         assumed_entry=entry,
         bench_price=float(b.iloc[-1]),
         note="종가 진입 가정 · 실제 체결 아님",
     )
-    rows = [r for r in _read() if not (r["date"] == rec["date"] and r.get("kind") == "defensive")]
+    rows = [r for r in _read() if not (r["date"] == rec["date"] and r.get("kind") == rec["kind"])]
     rows.append(rec)
     _write(rows)
     if rec["date"] != rec["run_date"]:
         print(f"[페이퍼 트래킹] 실행 {rec['run_date']} · 기준 종가 {rec['date']} "
               f"(휴장이라 마지막 거래일로 기록)")
-    print(f"[페이퍼 트래킹] {rec['date']} 수비형 북 {len(weights)}종목 기록")
-    for s, w in sorted(weights.items(), key=lambda x: -x[1]):
-        print(f"  {s:8}{w:>6.1%}  진입가정 {entry.get(s, float('nan')):.2f}")
+    print(f"[페이퍼 트래킹] {rec['date']} 동일가중 기준선 북 {len(weights)}종목 기록 (각 {1 / len(weights):.2%})")
     print(f"  벤치({BENCH}) {rec['bench_price']:.2f}")
     print(f"\n  → 내일부터 `score` 로 이 북이 벤치를 이겼는지 볼 수 있다.")
     return 0
@@ -291,13 +291,14 @@ def cmd_score(detail=False):
         hold_pct, stop_pct = hold * 100, stop * 100
         bench_ret = ((bench_now / r["bench_price"] - 1) * 100
                      if r.get("bench_price") else float("nan"))
-        results.append(dict(date=r["date"], held=held, port=hold_pct,
+        results.append(dict(date=r["date"], kind=r.get("kind", "?"), held=held, port=hold_pct,
                             stop=stop_pct, bench=bench_ret,
                             excess=hold_pct - bench_ret,
                             excess_stop=stop_pct - bench_ret))
         print(f"  {r['date']:<12}{held:>4}일{hold_pct:>+8.2f}%{stop_pct:>+9.2f}%"
               f"{bench_ret:>+7.2f}%{stop_pct - bench_ret:>+10.2f}%p   "
-              f"{' '.join(exits[:5]) if exits else '—'}")
+              f"{' '.join(exits[:5]) if exits else '—'}"
+              f"{'  [동일가중]' if r.get('kind') == 'equal_weight' else ''}")
         if missing:
             print(f"               ⚠️ 가격 없음: {' '.join(missing)}")
 
@@ -305,27 +306,32 @@ def cmd_score(detail=False):
         print("  아직 하루도 지나지 않았다 — 내일 다시 본다")
         return 0
 
-    d = pd.DataFrame(results)
-    w_hold = int((d.excess > 0).sum())
-    w_stop = int((d.excess_stop > 0).sum())
-    print(f"\n  ── 누적 ({len(d)}건) ──")
-    print(f"  {'':16}{'보유만':>12}{'손절적용':>12}")
-    print(f"  {'벤치를 이긴 수':16}{f'{w_hold}건 {w_hold/len(d)*100:.0f}%':>12}"
-          f"{f'{w_stop}건 {w_stop/len(d)*100:.0f}%':>12}")
-    print(f"  {'평균 초과수익':16}{f'{d.excess.mean():+.2f}%p':>12}"
-          f"{f'{d.excess_stop.mean():+.2f}%p':>12}")
-    print(f"  {'중앙값':16}{f'{d.excess.median():+.2f}%p':>12}"
-          f"{f'{d.excess_stop.median():+.2f}%p':>12}")
-    print(f"  {'최악':16}{f'{d.excess.min():+.2f}%p':>12}"
-          f"{f'{d.excess_stop.min():+.2f}%p':>12}")
-    gap = d.excess_stop.mean() - d.excess.mean()
-    print(f"\n  → 손절 규칙이 평균 {gap:+.2f}%p 를 바꿨다.")
-    print("    🔴 '보유만' 은 전략이 아니다 — 실제 전략엔 청산 규칙이 있다.")
-    print("    판단은 **손절적용** 쪽으로 해야 한다. 다만 종가 판정이라 이것도 낙관 쪽이고,")
-    print("    청산 후 현금을 0% 로 묶어 둬서 재투입 이익은 빠져 있다.")
-    if len(d) < 10:
-        print(f"\n  ⚠️ 표본 {len(d)}건이다. **아무 결론도 내리면 안 된다.**")
-        print("     대회 시작(10월 중순)까지 매일 쌓으면 3주치가 된다.")
+    # 🔴 종류(kind)별로 따로 센다 — 2026-11-29 전 'defensive'(순위 6종목)와 그 뒤 'equal_weight'(동일가중)는
+    #    다른 전략이라 한 평균으로 섞으면 어느 쪽 성적인지 알 수 없다.
+    allres = pd.DataFrame(results)
+    for kind, d in allres.groupby("kind", sort=False):
+        d = d.reset_index(drop=True)
+        print(f"\n  ═══ {'동일가중 기준선' if kind == 'equal_weight' else '순위 6종목 (2026-11-29 전)' if kind == 'defensive' else kind} ═══")
+        w_hold = int((d.excess > 0).sum())
+        w_stop = int((d.excess_stop > 0).sum())
+        print(f"\n  ── 누적 ({len(d)}건) ──")
+        print(f"  {'':16}{'보유만':>12}{'손절적용':>12}")
+        print(f"  {'벤치를 이긴 수':16}{f'{w_hold}건 {w_hold/len(d)*100:.0f}%':>12}"
+              f"{f'{w_stop}건 {w_stop/len(d)*100:.0f}%':>12}")
+        print(f"  {'평균 초과수익':16}{f'{d.excess.mean():+.2f}%p':>12}"
+              f"{f'{d.excess_stop.mean():+.2f}%p':>12}")
+        print(f"  {'중앙값':16}{f'{d.excess.median():+.2f}%p':>12}"
+              f"{f'{d.excess_stop.median():+.2f}%p':>12}")
+        print(f"  {'최악':16}{f'{d.excess.min():+.2f}%p':>12}"
+              f"{f'{d.excess_stop.min():+.2f}%p':>12}")
+        gap = d.excess_stop.mean() - d.excess.mean()
+        print(f"\n  → 손절 규칙이 평균 {gap:+.2f}%p 를 바꿨다.")
+        print("    🔴 '보유만' 은 전략이 아니다 — 실제 전략엔 청산 규칙이 있다.")
+        print("    판단은 **손절적용** 쪽으로 해야 한다. 다만 종가 판정이라 이것도 낙관 쪽이고,")
+        print("    청산 후 현금을 0% 로 묶어 둬서 재투입 이익은 빠져 있다.")
+        if len(d) < 10:
+            print(f"\n  ⚠️ 표본 {len(d)}건이다. **아무 결론도 내리면 안 된다.**")
+            print("     매일 한 건씩 쌓인다 — 6종목 북은 1년도 신호 판별에 모자랐다(ml/pead/swap.py).")
     return 0
 
 

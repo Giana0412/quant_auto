@@ -1,0 +1,42 @@
+meta {
+  name: 2. 채널 찾기 (conversations.list)
+  type: http
+  seq: 2
+}
+
+get {
+  url: https://slack.com/api/conversations.list?limit=200&types=public_channel
+  body: none
+  auth: inherit
+}
+
+params:query {
+  limit: 200
+  types: public_channel
+}
+
+docs {
+  send_slack.sh 가 하는 일과 같다. 찾은 채널 id 를 런타임 변수 channelId 에 넣어
+  다음 요청(3번)이 그대로 쓴다 — 요청 체이닝.
+  채널이 200개를 넘으면 response_metadata.next_cursor 로 다음 쪽을 받아야 한다.
+}
+
+assert {
+  res.body.ok: eq true
+}
+
+script:post-response {
+  const want = bru.getEnvVar("slackChannel");
+  const ch = (res.body.channels || []).find((c) => c.name === want);
+  if (ch) {
+    bru.setVar("channelId", ch.id);
+    bru.setVar("botIsMember", ch.is_member);
+  }
+}
+
+tests {
+  test("채널이 있고 봇이 멤버다", function () {
+    expect(bru.getVar("channelId"), "채널 없음").to.be.a("string");
+    expect(bru.getVar("botIsMember"), "/invite @dailynews 필요").to.equal(true);
+  });
+}

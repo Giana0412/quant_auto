@@ -1,0 +1,21 @@
+meta {
+  name: 1. 토큰 확인 (auth.test)
+  type: http
+  seq: 1
+}
+
+get {
+  url: https://slack.com/api/auth.test
+  body: none
+  auth: inherit
+}
+
+docs {
+  Slack 은 실패해도 HTTP 200 을 준다. 성공 여부는 본문의 ok 로 본다 —
+  그래서 status 만 보는 테스트는 아무것도 못 잡는다.
+}
+
+assert {
+  res.status: eq 200
+  res.body.ok: eq true
+}

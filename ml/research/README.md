@@ -19,6 +19,7 @@ S&P 500 횡단면·변동성·실적 연구가 같이 쓰는 재료와 잣대. �
 | `agent_alpha.py` | 에이전트 알파 탐색 — LLM 에이전트(oneshot·explore·feedback)가 하네스로 신호를 찾을 때 엔진 피드백의 표본외 효과. 봉인 시험 구간·격리(sandbox-exec)·장부 N — 결과는 `STUDIES.md` |
 | `agent_kernel.py` · `agent_alpha_mcp.py` | 에이전트 코드 실행 프로세스(라벨 없음) · Claude Code(`claude -p`)용 MCP 도구 서버 |
 | `test_agent_alpha.py` | 격리·누수·봉인·세션 루프·MCP 점검 (29개, API 호출 없음) |
+| `event_cal.py` | 공시 이벤트 달력 — 10-K/10-Q 예정 이벤트(정규식 0단계 · Claude Code LLM 파일럿 1단계)와 실적 밖 4σ 변동 — 결과는 `STUDIES.md` |
 | `STUDIES.md` | 연구별 결과 요약 |
 
 ## 경로

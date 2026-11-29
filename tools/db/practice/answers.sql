@@ -39,6 +39,14 @@ WHERE cardinality(rel) >= 3
 ORDER BY n_tickers DESC, date DESC
 LIMIT 20;
 
+-- 5b. rel 은 적재 때 정제된 값이다. 원본(rel_raw)과 무엇이 달랐나 (KAN-37)
+SELECT t AS dropped, count(*) AS n
+FROM headlines, unnest(rel_raw) AS t
+WHERE NOT t = ANY(coalesce(rel, '{}'))
+GROUP BY t
+ORDER BY n DESC
+LIMIT 15;
+
 -- 6. 윈도 함수 LAG — 로테이션 1등 그룹이 바뀐 날
 SELECT date, prev_top, top_group
 FROM (

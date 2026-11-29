@@ -16,6 +16,9 @@ S&P 500 횡단면·변동성·실적 연구가 같이 쓰는 재료와 잣대. �
 | `beta_label.py` | KAN-27 라벨의 β 정의(수축 없음·Vasicek·0.67β+0.33·경험 보정·β=1·원수익)별 저위험 신호와 β 중립 α — 결과는 `STUDIES.md` |
 | `edgar.py` | KAN-32 SEC EDGAR 10-K·10-Q 목록·본문 받기(정제 텍스트만 저장)·섹션 추출·전년 대비 유사도·as-of 병합 |
 | `lazy_prices.py` | KAN-32 Lazy Prices — 공시 문장 변화의 수익·변동성 예측력 — 결과는 `STUDIES.md` |
+| `agent_alpha.py` | 에이전트 알파 탐색 — LLM 에이전트(oneshot·explore·feedback)가 하네스로 신호를 찾을 때 엔진 피드백의 표본외 효과. 봉인 시험 구간·격리(sandbox-exec)·장부 N — 결과는 `STUDIES.md` |
+| `agent_kernel.py` · `agent_alpha_mcp.py` | 에이전트 코드 실행 프로세스(라벨 없음) · Claude Code(`claude -p`)용 MCP 도구 서버 |
+| `test_agent_alpha.py` | 격리·누수·봉인·세션 루프·MCP 점검 (29개, API 호출 없음) |
 | `STUDIES.md` | 연구별 결과 요약 |
 
 ## 경로

@@ -213,6 +213,14 @@ def cmd_run(tickers: list[str] | None, jobs: int, timeout: int, max_age: int) ->
             return 2
 
     book = latest_book()
+    # 🔴 2026-11-29 부터 모델 북은 동일가중 기준선(paper_track kind=equal_weight, 수백 종목)이다 — 종목별
+    # 의견을 붙일 '고른 종목'이 없다. 최신 기록이 동일가중이면 조용히 건너뛴다(오래된 6종목 북으로 돌지 않게).
+    every = [r for r in _read_jsonl(BOOK_LOG) if r.get("book")]
+    # 같은 (date, run_date) 면 파일에서 뒤에 있는 줄이 최신이다 — 전환일에 두 종류가 같은 키로 남는다
+    newest = max(enumerate(every), key=lambda x: (x[1]["date"], x[1].get("run_date", ""), x[0]))[1] if every else None
+    if not tickers and newest and newest.get("kind") == "equal_weight":
+        print("[에이전트] 모델 북이 동일가중 기준선이라 종목별 의견을 돌리지 않는다 (ml/pead/swap.py) — 건너뜀")
+        return 0
     if tickers:
         day = book["date"] if book else date.today().isoformat()
         weights = {t: (book or {}).get("book", {}).get(t) for t in tickers}

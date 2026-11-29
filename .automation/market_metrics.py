@@ -352,6 +352,11 @@ def screen(bench, src, top=5):
     그 반대편에 선다. 비용 10bp 부터는 12-1 모멘텀·1개월 반전도 동일가중을 못 넘었다.
     대회가 끝나 실매매에는 안 쓰지만, 이 순위를 매수 근거로 읽지 말 것.
 
+    🔴 2026-11-29(ml/pead/swap.py): 대안 5개(info_score·12-1 모멘텀·1개월 반전·저변동성·PEAD)를
+    운영 북 규칙(6종목·상관 0.75·역변동성·섹터 상한)까지 옮겨 동일가중과 비교했다. 사전에 정한
+    기준(10bp 후 Holm p<.05 + 두 구간 모두 양수)을 **아무도 못 넘었다** — 그래서 이 순위는
+    정보용으로만 찍고, [포지션 사이징]의 모델 북은 순위가 아니라 동일가중 기준선(equal_weight_book)이다.
+
     반환: (상위, 하위, 전체, 가격, 제외목록)
     """
     syms = sorted(src)
@@ -510,6 +515,15 @@ def build_book(px, bench, ranked, cap=0.20, corr_cap=0.75, n=5, vol_scale=True,
                 for s in members:
                     weights[s] *= scale
     return weights, skipped, sector_full
+
+
+def equal_weight_book(ranked, px):
+    """스크리닝 필터를 통과한 전 종목 동일가중. ranked = screen() 의 전체 rows (4번째가 티커).
+
+    순위는 쓰지 않는다 — 2026-11-29 ml/pead/swap.py 에서 순위 신호 5개 모두 사전 기준을 못 넘었다.
+    가격이 있는 종목만 담는다(book_stats 가 같은 px 로 다시 잰다)."""
+    syms = [r[3] for r in ranked if r[3] in px.columns and px[r[3]].notna().sum() > 1]
+    return {s: 1.0 / len(syms) for s in syms} if syms else {}
 
 
 def book_stats(px, bench, weights):
@@ -956,7 +970,7 @@ def main():
     # (같은 레짐이 계속돼도 랭킹 기준이 바뀐 것뿐인데 "방금 1등이 바뀜"으로
     # 찍힌다는 뜻) — 방법론이 바뀐 것이지 시장이 바뀐 게 아니다.
     print("\n⚠️ [지역]/[섹터]/[스타일] 은 ETF 로 계산한 로테이션 신호다 — 대회는 ETF 직접 매매가"
-          " 금지라 이 이름 자체를 살 수 없다. 실제 매수 후보는 [스크리닝]/[포지션 사이징] 만 본다.")
+          " 금지라 이 이름 자체를 살 수 없다. 개별종목은 [스크리닝](정보용)·[포지션 사이징](동일가중 기준선)에 있다.")
     stretched, hot_cold, group_bests = [], [], []
     for gname, members in GROUPS.items():
         rows = []
@@ -1079,11 +1093,12 @@ def main():
             src = screen_universe()
             up, down, allr, px, dropped = screen(b, src)
             if up:
-                print(f"\n[스크리닝] 유니버스 {len(src)}종목 · 위험조정순(scr=변동성대비 1개월초과수익)")
-                # 🔴 KAN-11(2026-11-26) 검정 결과를 매번 같이 찍는다 — 순위를 매수 근거로 읽지 않게.
-                print("  ⚠️ 과거 검정(S&P 500, 2014~2026): 이 순위 상위 5분위는 S&P 500 동일가중보다"
-                      " 연 1.8~2.1%p 못했다(비용 전). 대형주 1개월 반전의 반대편이다."
-                      " 매수 근거로 쓰지 말 것 — ml/pead/signals.py")
+                print(f"\n[스크리닝] 유니버스 {len(src)}종목 · 위험조정순(scr=변동성대비 1개월초과수익)"
+                      " · 정보용 — 매수 후보 아님")
+                # 🔴 KAN-11(2026-11-26)·swap.py(2026-11-29) 검정 결과를 매번 같이 찍는다 — 순위를 매수 근거로 읽지 않게.
+                print("  ⚠️ 과거 검정(S&P 500, 2014~2026): 이 순위로 고른 북은 동일가중보다 연 2.8~3.6%p 못했다"
+                      "(10bp). 대안 신호 5개도 동일가중을 유의하게 못 넘었다 — 그래서 모델 북은 동일가중이다."
+                      " ml/pead/swap.py")
                 if dropped:
                     # 몇 개가 왜 빠졌는지 반드시 찍는다 — 안 보이면 "206종목 전부
                     # 검토했다"로 읽힌다. 고저폭이 가장 작은 쪽(=인수합병 의심)을 예로 든다.
@@ -1153,48 +1168,28 @@ def main():
                 # 원래 전체 ranked 를 넘기고 있었으므로 실운용과 백테스트가
                 # 서로 다른 경로를 돌고 있었다 — "같은 방법론을 검증한다"는
                 # 그쪽 docstring 의 전제가 깨져 있던 것이라 여기를 맞춘다.
+                # 🔴 2026-11-29: 모델 북은 순위 상위 6종목이 아니라 **필터 통과 전 종목 동일가중**이다
+                # (§screen 주석 · ml/pead/swap.py). 어떤 순위 신호도 동일가중을 못 넘었으므로
+                # "아무것도 고르지 않는 것"이 지금 근거로 낼 수 있는 가장 나은 북이다.
                 sector_of = {s: rec["sector"] for s, rec in src.items()}
-                weights, skipped, sector_full = build_book(
-                    px, b, allr, n=BOOK_N, sector_caps=SECTOR_CAPS, sector_of=sector_of)
+                weights = equal_weight_book(allr, px)
                 stats = book_stats(px, b, weights) if weights else None
-                caps_txt = " / ".join(f"{k} {v:.0%}" for k, v in SECTOR_CAPS.items())
-                print(f"\n[포지션 사이징] 목표 {BOOK_N}종목(회의: 5~7) · 20% 상한 · "
-                      f"상관 {0.75:.0%} 미만만 편입 · 역변동성 배분"
-                      f"\n  섹터 상한(1차 미팅 결정): {caps_txt} · 그 외 {SECTOR_CAP_DEFAULT:.0%}")
+                print(f"\n[포지션 사이징] 모델 북 = 동일가중 기준선 · 스크리닝 필터 통과 {len(weights)}종목 각 "
+                      f"{(1 / len(weights) if weights else 0):.2%}")
+                print("  근거: S&P 500 과거 검정(2014~2026, 벤치 SPY)에서 순위 신호 5개(info_score·12-1·반전·저변동성·PEAD)"
+                      " 모두 동일가중을 유의하게 못 넘었다(ml/pead/swap.py). 이 유니버스(ETF 보유·중소형 절반)·벤치(ACWI)"
+                      " 그대로 잰 건 아니다 — 소급 불가. 6종목 북은 1년 성적으로도 신호 좋고 나쁨을 못 가른다.")
                 if weights:
-                    tag_of = {r[3]: r[4] for r in allr}
-                    for s, w in weights.items():
-                        sec = sector_of.get(s)
-                        print(f"  {s:8}{w:>6.1%}   {tag_of.get(s, '')}"
-                              f"{f'  [{sec}]' if sec else '  [섹터미상]'}")
-                    # 섹터별 합계 — 회의 비중대로 담겼는지 한 눈에 보이게 한다
                     by_sec = {}
                     for s, w in weights.items():
-                        by_sec[sector_of.get(s) or "섹터미상"] = by_sec.get(
-                            sector_of.get(s) or "섹터미상", 0.0) + w
+                        k = sector_of.get(s) or "섹터미상"
+                        by_sec[k] = by_sec.get(k, 0.0) + w
                     print("  섹터 합계: " + " · ".join(
                         f"{k} {v:.0%}" for k, v in sorted(by_sec.items(), key=lambda x: -x[1])))
-                    if skipped:
-                        print("  제외(상관 과다): " +
-                              " · ".join(f"{s}({c:+.2f})" for s, c in skipped[:6]))
-                    if sector_full:
-                        print("  제외(섹터 상한 소진): " +
-                              " · ".join(f"{s}({sec})" for s, sec in sector_full[:6]))
-                    if len(weights) < BOOK_N_MIN:
-                        # 목표를 못 채운 건 결함이 아니라 섹터 상한이 종목 수보다
-                        # 우선한다는 설계의 결과다 — 다만 왜 적은지는 말해야 한다
-                        print(f"  ⚠️ 목표 {BOOK_N}종목 중 {len(weights)}종목만 편입됐다"
-                              f"(하한 {BOOK_N_MIN}) — 섹터 상한·상관 필터에 걸린 결과다."
-                              " 회의가 정한 섹터 비중이 종목 수보다 우선한다")
                     if stats:
                         print(f"  북 베타 {stats['beta']:+.2f} · 추적오차(연) {stats['te']:.1f}%p"
                               f" · 분산비율 {stats['dr']:.2f} · 미배분 {stats['cash']:.0%}")
-                        print(f"  연환산 초과수익(표본내) {stats['ann_excess']:+.1f}%p"
-                              f" · 정보비율(표본내) {stats['ir']:+.2f} · 최대낙폭(절대) {stats['mdd']:+.1f}%")
                         print("  ※ 베타·추적오차는 과거 60~63일 관측치다. 미래 예측이 아니다.")
-                        print("  ※ 연환산 초과수익·정보비율은 방금 그 종목을 고른 기준(1개월 초과수익 상위)과"
-                              " 같은 구간에서 잰 값이라 구조적으로 부풀려진다 — 새로 고른 북은 거의 항상"
-                              " 좋게 나온다. 편향 없는 검증은 [백테스트] 절(다음 구간 실현수익)을 본다.")
                 else:
                     print("  구성 불가 (후보 부족)")
         except Exception as e:
@@ -1210,12 +1205,13 @@ def main():
     if pct is None:
         print("  브레드스 계산 불가(스크리닝 실패) — 로테이션([지역]/[섹터]/[스타일])만 참고")
     elif pct < BREADTH_NARROW:
-        print(f"  좁은 장(브레드스 {pct:.0f}%) → 스크리닝(개별종목) 위주 — 로테이션 표는 참고만")
+        print(f"  좁은 장(브레드스 {pct:.0f}%) → 소수 종목이 끄는 장 — 다만 과거 검정상 순위로 고른 종목은"
+              f" 동일가중을 못 넘었다(ml/pead/swap.py). 로테이션 표·스크리닝 모두 참고만")
     elif pct > BREADTH_WIDE:
         print(f"  넓은 장(브레드스 {pct:.0f}%) → 로테이션(그룹) 위주 — 지수만 사도 비슷해 종목선택 효과가 작다"
-              f" (매수 자체는 여전히 [스크리닝] 개별종목에서 — 그룹은 ETF라 직접 매수 불가)")
+              f" (그룹은 ETF라 직접 매수 불가 — 개별종목은 [포지션 사이징] 동일가중 기준선)")
     else:
-        print(f"  중립 장(브레드스 {pct:.0f}%) → 로테이션·스크리닝 비중 5:5, 두 랭킹 상위가 겹치는 종목 우선")
+        print(f"  중립 장(브레드스 {pct:.0f}%) → 로테이션 표 참고 · 스크리닝 순위는 정보용(ml/pead/swap.py)")
 
     # ── 매크로 일정: 섹터 순환의 "언제" ────────────────────────────────
     # 1차 미팅에서 "이벤트 일정(FOMC, CPI, 중간선거, 실적 주차)에 맞춰 섹터를

@@ -120,8 +120,9 @@ CREATE TABLE prices (
 -- 스키마를 통째로 지우고 다시 만들기 때문에 권한도 매번 다시 준다.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'quant_ro') THEN CREATE ROLE quant_ro LOGIN; END IF;
+  -- 테스트 DB(quant_test)·CI 에서도 같은 파일을 쓰니 DB 이름을 박지 않는다
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO quant_ro', current_database());
 END $$;
-GRANT CONNECT ON DATABASE quant TO quant_ro;
 GRANT USAGE ON SCHEMA market TO quant_ro;
 GRANT SELECT ON ALL TABLES IN SCHEMA market TO quant_ro;
 ALTER ROLE quant_ro SET search_path = market;

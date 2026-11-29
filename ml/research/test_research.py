@@ -18,7 +18,13 @@ T0 = pd.Timestamp("2021-06-15")       # 미래 차단 점검의 기준일 (세�
 
 @pytest.fixture(scope="module")
 def sub():
-    """편입 이력이 긴 종목 150개 + SPY. 실데이터."""
+    """편입 이력이 긴 종목 150개 + SPY. 실데이터.
+
+    실데이터 캐시(ml/pead/runs/px.pkl, gitignore)가 없는 곳(CI)에서는 이 픽스처를 쓰는 테스트만 건너뛴다.
+    합성 데이터 테스트(심은 신호·셔플·purge·NW·DSR·EDGAR 파싱 등)는 어디서나 돈다.
+    """
+    if not (panel.DATA_DIR / "px.pkl").exists():
+        pytest.skip(f"실데이터 캐시 없음 ({panel.DATA_DIR}/px.pkl) — 로컬에서만 도는 테스트")
     raw = panel.load_raw()
     M = panel.member_mask(raw)
     tick = M.sum().sort_values(ascending=False).index[:150].tolist()

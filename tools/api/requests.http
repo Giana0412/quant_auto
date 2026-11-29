@@ -1,0 +1,23 @@
+### PyCharm HTTP 클라이언트 — 각 요청 왼쪽 ▶ 를 누른다. 먼저 서버를 띄울 것(README).
+GET http://127.0.0.1:8000/health
+
+### 최근 레짐 5일
+GET http://127.0.0.1:8000/regimes?limit=5
+
+### 1등 그룹이 바뀐 날
+GET http://127.0.0.1:8000/regimes/changes
+
+### 최신 모델 북
+GET http://127.0.0.1:8000/books/latest
+
+### 등급 성적표 — horizon 을 1·5·10 으로 바꿔 보기
+GET http://127.0.0.1:8000/ratings/scorecard?horizon=5
+
+### 헤드라인
+GET http://127.0.0.1:8000/headlines?ticker=NVDA&start=2026-11-01&limit=5
+
+### 기한 지난 질문
+GET http://127.0.0.1:8000/questions/overdue
+
+### 422 가 나는 요청 — 왜 그런지 응답 본문을 읽어 보기
+GET http://127.0.0.1:8000/regimes?limit=0

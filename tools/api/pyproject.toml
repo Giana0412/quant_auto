@@ -1,0 +1,23 @@
+[project]
+name = "quant-api"
+version = "0.1.0"
+description = "quant DB(market 스키마)를 읽는 작은 FastAPI — 개발 도구 실습 ③ (KAN-38)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "psycopg[binary]>=3.2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx2", "ruff>=0.6"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+
+[tool.uv]
+package = false

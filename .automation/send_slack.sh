@@ -16,6 +16,13 @@
 #    그래서 --alert 는 '발송 성공 → 알림' 을 찍는다. 텔레그램 시절엔 이벤트 알림도
 #    '→ 그룹' 을 찍어서, 결론 발송이 실패한 날에도 백업 실행이 건너뛰어졌다.
 #
+# 🔴 2026-11-29 이 문구만으로는 부족했다. 결론 발송은 daily-conclusion 의 claude -p 가
+#    이 스크립트를 부르므로 출력이 체인 로그가 아니라 **LLM 에게** 간다. 로그에는 LLM 이
+#    마지막에 요약하며 문구를 옮겨 적어야만 남는다 — 11/29 06:01 실행은 안 옮겨 적었고,
+#    07:35 백업이 "아직 안 보냈다"로 보고 브리핑을 **한 번 더** 보냈다.
+#    그래서 체인 안(CHAIN_DATE 가 있을 때)의 그룹 발송은 성공 줄을 **체인 로그에 직접** 쓴다.
+#    손으로 보낸 시험 발송이 그날 체인을 건너뛰게 하지 않도록 체인 밖에선 안 쓴다.
+#
 # 채널이 없거나 봇이 초대 안 됐으면 send_telegram.sh 의 미설정과 같이 exit 0 으로
 # 건너뛰되, 이유를 stderr 에 남긴다 — 그날 체인 전체를 실패로 만들지 않는다.
 
@@ -49,6 +56,11 @@ fi
 export SLACK_TOKEN CHANNEL MSG_FILE KIND
 export SLACK_BRIEF_NAME="${SLACK_BRIEF_NAME:-Sigma}"
 export SLACK_BRIEF_ICON="${SLACK_BRIEF_ICON:-:sigma:}"
+SLACK_CHAIN_LOG=""
+if [ -n "${CHAIN_DATE:-}" ] && [ "$KIND" = "그룹" ]; then
+  SLACK_CHAIN_LOG="$(cd "$(dirname "$0")" && pwd)/logs/20${CHAIN_DATE}.log"
+fi
+export SLACK_CHAIN_LOG
 
 # 토큰은 환경변수로만 넘긴다(argv 에 올리면 ps 에 보인다).
 exec /usr/bin/python3 -I - <<'PY'
@@ -96,7 +108,16 @@ r = api("chat.postMessage", body={
     "unfurl_links": False, "unfurl_media": False,
     "username": os.environ["SLACK_BRIEF_NAME"], "icon_emoji": os.environ["SLACK_BRIEF_ICON"]})
 if r.get("ok"):
-    print(f"슬랙 발송 성공 → {os.environ['KIND']}(#{want})")
+    line = f"슬랙 발송 성공 → {os.environ['KIND']}(#{want})"
+    print(line)
+    log = os.environ.get("SLACK_CHAIN_LOG")
+    if log:
+        import datetime
+        try:
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"=== {datetime.datetime.now():%Y-%m-%d %H:%M:%S} [발송] {line} · {os.path.basename(path)} ===\n")
+        except OSError as e:
+            print(f"체인 로그 기록 실패: {e}", file=sys.stderr)
 else:
     sys.exit(f"슬랙 발송 실패: {r.get('error')}")
 PY

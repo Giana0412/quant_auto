@@ -11,6 +11,7 @@
 | Jira `KAN` | 할 일과 장애 기록 (아래 [작업 흐름](#작업-흐름)) |
 | [`tools/db/`](tools/db/README.md) | personal/10-market 을 로컬 PostgreSQL 로 옮겨 SQL 로 질문하기 (DBeaver 연습) |
 | [`tools/bruno/`](tools/bruno/README.md) | 파이프라인이 부르는 외부 API(Slack·Jira·FXMacroData)를 손으로 쏴 보는 Bruno 요청 모음 |
+| [`tools/api/`](tools/api/README.md) | quant DB 를 읽는 FastAPI + pytest(합성 데이터) — PR 마다 GitHub Actions 가 api·research 테스트를 돈다 |
 
 > 🔒 **비공개 저장소다. 공개로 바꾸지 말 것** — `personal/` 은 gitignore 되지만
 > 자동화 스크립트에 개인 메일 주소·경로·구독 목록이 들어 있다.

@@ -9,7 +9,7 @@ DBeaver 에서 `quant` 연결 → SQL 편집기(`⌘ + ]`)를 열고, 맨 위에
 | 2 | VIX 가 20 을 넘은 날은? 높은 순으로 | `WHERE` |
 | 3 | TradingAgents 등급별로 몇 번 나왔고, 한 종목 평균 몇 초 걸렸나 | `GROUP BY` `count` `avg` |
 | 4 | 모델 북에 가장 자주 담긴 종목 10개 — 며칠, 평균 비중, 처음·마지막 날 | `JOIN … USING` 복합 키 |
-| 5 | 기사 하나에 티커가 3개 이상 걸린 헤드라인 | 배열(`text[]`) `cardinality` |
+| 5 | 기사 하나에 티커가 3개 이상 걸린 헤드라인. 덤: `rel_raw`(원본)에는 있는데 `rel`(정제본)에서 빠진 값은? | 배열(`text[]`) `cardinality` `unnest` `ANY` |
 | 6 | 로테이션 1등 그룹이 **바뀐 날**만 — 전날 1등과 나란히 | 윈도 함수 `lag()` · `IS DISTINCT FROM` |
 | 7 | 🔴 **TradingAgents 등급이 맞았나?** 등급 기준일 → 5거래일 뒤 수익률을 ACWI 와 비교해 등급별 평균 초과수익·적중률 | `WITH`(CTE) · `lead()` · `PARTITION BY` · 자기 테이블 두 번 JOIN |
 | 8 | 모델 북을 다음 북이 나올 때까지 들고 있었다면 매번 벤치보다 얼마나 나았나 | 가중합 · 윈도 + 집계 섞기 |

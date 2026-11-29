@@ -75,7 +75,8 @@ CREATE TABLE headlines (
     title      text NOT NULL,
     excess     numeric(10,6),               -- 이후 horizon 거래일 동안 벤치 대비 초과수익. 아직 모르면 NULL
     horizon    integer,
-    rel        text[]                       -- 기사에 같이 걸린 티커들
+    rel        text[],                      -- 기사에 같이 걸린 티커들 (적재 때 정제 — load.py clean_tickers)
+    rel_raw    text[]                       -- yfinance relatedTickers 원본. 'forecast'·'chart' 같은 태그가 섞여 있다(KAN-37)
 );
 CREATE INDEX headlines_ticker_date ON headlines (ticker, date);
 

@@ -21,6 +21,7 @@ import ast
 import datetime as dt
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -51,6 +52,25 @@ def as_list(v) -> list[str] | None:
         except (ValueError, SyntaxError):
             return [v]
     return [str(x) for x in v]
+
+
+TICKER = re.compile(r"\^?[A-Z0-9][A-Z0-9.=-]{0,14}")
+
+
+def clean_tickers(v: list[str] | None) -> list[str] | None:
+    """relatedTickers 에서 티커만 남긴다(KAN-37).
+
+    yfinance 가 'forecast'·'chart'·'insider-trades' 같은 태그와 "LMT\\nNASDAQ" 처럼
+    거래소가 붙은 값을 섞어 준다(14,427건 중 62건). 원본은 rel_raw 에 그대로 둔다.
+    """
+    if v is None:
+        return None
+    out = []
+    for x in v:
+        head = x.split()[0] if x.strip() else ""
+        if TICKER.fullmatch(head) and head not in out:
+            out.append(head)
+    return out
 
 
 def num(v):
@@ -95,10 +115,11 @@ def load(cur, no_prices: bool) -> dict[str, int]:
     n["agent_ratings"] = len(ratings)
 
     heads = {r["id"]: r for r in jsonl("_headlines/headlines.jsonl")}
-    with cur.copy("COPY headlines (id, ticker, date, published, publisher, kind, title, excess, horizon, rel) FROM STDIN") as cp:
+    with cur.copy("COPY headlines (id, ticker, date, published, publisher, kind, title, excess, horizon, rel, rel_raw) FROM STDIN") as cp:
         for r in heads.values():
             cp.write_row((r["id"], r["ticker"], r["date"], r.get("published"), r.get("publisher"), r.get("kind"),
-                          r["title"], num(r.get("excess")), r.get("horizon"), as_list(r.get("rel"))))
+                          r["title"], num(r.get("excess")), r.get("horizon"),
+                          clean_tickers(as_list(r.get("rel"))), as_list(r.get("rel"))))
     n["headlines"] = len(heads)
 
     dec = jsonl("_decisions/decisions.jsonl")

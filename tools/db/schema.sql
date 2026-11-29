@@ -115,3 +115,15 @@ CREATE TABLE prices (
     close   numeric(12,4) NOT NULL,
     PRIMARY KEY (ticker, date)
 );
+
+-- 읽기 전용 계정 — 슬랙 #dev 봇(personal_wiki tools/hub.py)이 사람이 쓴 SQL 을 이 계정으로 돌린다.
+-- 스키마를 통째로 지우고 다시 만들기 때문에 권한도 매번 다시 준다.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'quant_ro') THEN CREATE ROLE quant_ro LOGIN; END IF;
+END $$;
+GRANT CONNECT ON DATABASE quant TO quant_ro;
+GRANT USAGE ON SCHEMA market TO quant_ro;
+GRANT SELECT ON ALL TABLES IN SCHEMA market TO quant_ro;
+ALTER ROLE quant_ro SET search_path = market;
+ALTER ROLE quant_ro SET default_transaction_read_only = on;
+ALTER ROLE quant_ro SET statement_timeout = '10s';

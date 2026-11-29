@@ -151,6 +151,25 @@ fi
 
 PROMPT_BAD=$(python3 "$VAULT_DIR/.automation/check_prompts.py" 2>/dev/null | grep '^🔴' | head -3 || true)
 
+# 산출물 **안쪽** 검증 (pandera, lib/schemas.py). 파일이 있어도 값이 망가진 경우(범위 밖 VIX·
+# 비중 합 101%·빈 요약·묵은 종가)를 본다. 2026-11-30 도입 — **경고 수준**이다: PROBLEMS(🔴)에
+# 안 넣고 `경고:` 줄로만 남긴다(🔴 가 아니라서 위 ERRORS 되먹임도 없다). 한 달 돌려 오탐이 없으면
+# PROBLEMS 로 올린다. 검증기가 못 돌면(venv 에 pandera 없음 등) 그 사실만 경고로 남기고 계속한다.
+WARNINGS=()
+SCHEMA_PY="$VAULT_DIR/.automation/.venv/bin/python"
+if [ -x "$SCHEMA_PY" ]; then
+  SCHEMA_OUT=$(VAULT_DIR="$VAULT_DIR" "$SCHEMA_PY" "$VAULT_DIR/.automation/lib/schemas.py" "$TODAY" 2>&1 || true)
+  while IFS= read -r line; do
+    case "$line" in
+      경고:*) WARNINGS+=("${line#경고: }") ;;
+      OK|"") ;;
+      *) WARNINGS+=("데이터 검증기 오류: ${line}") ;;
+    esac
+  done <<< "$SCHEMA_OUT"
+else
+  WARNINGS+=("데이터 검증기 건너뜀 — .automation/.venv 없음")
+fi
+
 PROBLEMS=()
 if [ -n "$PROMPT_BAD" ]; then
   while IFS= read -r line; do
@@ -209,11 +228,19 @@ if [ ${#PROBLEMS[@]} -eq 0 ]; then
       fi
     fi
     [ -n "$DECIDE_LINE" ] && printf '📋 %s\n' "$DECIDE_LINE"
+    if [ ${#WARNINGS[@]} -gt 0 ]; then
+      printf '⚠️ 데이터 검증 경고 %s건 (경고 수준)\n' "${#WARNINGS[@]}"
+      printf -- '- %s\n' "${WARNINGS[@]:0:3}"
+    fi
   } > "$MSG_FILE"
 else
   {
     printf '🔴 *%s 자동화 점검*\n' "$MD"
     for p in "${PROBLEMS[@]}"; do printf -- '- %s\n' "$p"; done
+    if [ ${#WARNINGS[@]} -gt 0 ]; then
+      printf '⚠️ 데이터 검증 경고 %s건 (경고 수준)\n' "${#WARNINGS[@]}"
+      printf -- '- %s\n' "${WARNINGS[@]:0:3}"
+    fi
     printf '\n로그: `.automation/logs/20%s.log`\n' "$TODAY"
   } > "$MSG_FILE"
 fi
@@ -231,6 +258,8 @@ fi
   # 자기 발견은 🔴 이 아니라 '문제:' 로 쓴다 — 위 ERRORS 계산이 이 줄을 다시 세면
   # 되먹임이 생긴다 (2→4건으로 불어났던 실제 버그).
   if [ ${#PROBLEMS[@]} -gt 0 ]; then printf '  문제: %s\n' "${PROBLEMS[@]}"; fi
+  # 데이터 검증 위반은 전부 로그에 남긴다(메시지 본문엔 3건까지). '경고:' — 🔴 아님.
+  if [ ${#WARNINGS[@]} -gt 0 ]; then printf '  경고: %s\n' "${WARNINGS[@]}"; fi
   # 발송 안 함 — 메시지 본문을 로그에 그대로 남긴다.
   sed 's/^/  | /' "$MSG_FILE"
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [건강검진] 실행 종료 ==="

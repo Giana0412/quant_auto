@@ -1,0 +1,20 @@
+meta {
+  name: 1. 토큰 확인 (myself)
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{jiraSite}}/rest/api/3/myself
+  body: none
+  auth: inherit
+}
+
+docs {
+  Jira Cloud 의 API 토큰 인증은 Basic(이메일:토큰)이다. 401 이면 토큰, 403 이면 권한.
+}
+
+assert {
+  res.status: eq 200
+  res.body.accountId: isString
+}

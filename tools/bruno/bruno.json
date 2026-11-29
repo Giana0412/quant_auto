@@ -1,0 +1,6 @@
+{
+  "version": "1",
+  "name": "quant-auto-apis",
+  "type": "collection",
+  "ignore": ["node_modules", ".git"]
+}

@@ -1,0 +1,20 @@
+meta {
+  name: 3. 이슈 하나 (2번 결과 또는 KAN-19)
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{jiraSite}}/rest/api/3/issue/{{issueKey}}?fields=summary,status,parent,labels,resolutiondate
+  body: none
+  auth: inherit
+}
+
+params:query {
+  fields: summary,status,parent,labels,resolutiondate
+}
+
+assert {
+  res.status: eq 200
+  res.body.key: eq {{issueKey}}
+}

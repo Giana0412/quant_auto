@@ -1,0 +1,35 @@
+meta {
+  name: 3. 최근 메시지 (conversations.history)
+  type: http
+  seq: 3
+}
+
+get {
+  url: https://slack.com/api/conversations.history?channel={{channelId}}&limit=10
+  body: none
+  auth: inherit
+}
+
+params:query {
+  channel: {{channelId}}
+  limit: 10
+}
+
+docs {
+  2번을 먼저 돌려야 channelId 가 채워진다. 11/29 중복 발송(KAN-33)을 찾은 게 이 요청이다.
+}
+
+assert {
+  res.body.ok: eq true
+}
+
+tests {
+  test("오늘 아침 브리핑이 한 번만 나갔다", function () {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const briefs = res.body.messages.filter(
+      (m) => Number(m.ts) * 1000 >= today.getTime() && /^:chart_with_upwards_trend:/.test(m.text || "")
+    );
+    expect(briefs.length).to.be.at.most(1);
+  });
+}

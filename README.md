@@ -9,6 +9,7 @@
 | [`.automation/NOTES.md`](.automation/NOTES.md) | 스크립트마다 **왜 이렇게 만들었나** (설계 메모) |
 | [`wiki/`](wiki/index.md) | 무엇을 알고 어떻게 알았나 — 대회 규정·자문·결정 로그·실측 결과 |
 | Jira `KAN` | 할 일과 장애 기록 (아래 [작업 흐름](#작업-흐름)) |
+| [`tools/bruno/`](tools/bruno/README.md) | 파이프라인이 부르는 외부 API(Slack·Jira·FXMacroData)를 손으로 쏴 보는 Bruno 요청 모음 |
 
 > 🔒 **비공개 저장소다. 공개로 바꾸지 말 것** — `personal/` 은 gitignore 되지만
 > 자동화 스크립트에 개인 메일 주소·경로·구독 목록이 들어 있다.

@@ -1,0 +1,33 @@
+meta {
+  name: 2. 열린 워치독 인시던트 (JQL 검색)
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{jiraSite}}/rest/api/3/search/jql
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "jql": "project = KAN AND labels = watchdog AND statusCategory != Done ORDER BY created DESC",
+    "fields": ["summary", "status", "created"],
+    "maxResults": 5
+  }
+}
+
+docs {
+  jira_incident.py 의 open_incident() 와 같은 질의다. 비어 있으면 정상이다.
+  JQL 을 바꿔 보며 연습하기 좋다 — 예: project = KAN AND parent = KAN-16 ORDER BY updated DESC
+}
+
+assert {
+  res.status: eq 200
+}
+
+script:post-response {
+  const first = (res.body.issues || [])[0];
+  bru.setVar("issueKey", first ? first.key : "KAN-19");
+}

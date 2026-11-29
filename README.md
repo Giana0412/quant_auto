@@ -2,8 +2,10 @@
 
 A personal research system I have run every trading morning since August 2026. A scheduled chain collects newsletters and market data, builds screens and a model book, writes **today's conclusion**, and sends it to Slack before the market opens — then checks that every step actually ran.
 
+> **Latest write-up — [What didn't work, and why](docs/2026-11-signal-validation.md)** ([한국어](docs/2026-11-signal-validation.ko.md)): nine return signals tested on S&P 500 stocks and ETFs in Nov 2026; eight were negative, volatility forecasting was the one positive, and the briefing's own rankings turned out to trail equal weight by 3–7 pp a year — so they were demoted to informational.
+
 **What's inside**
-- **Daily chain (launchd, 06:00 + 07:30 backup):** newsletter ingestion (Gmail IMAP) → market snapshot (yfinance + gs-quant analytics: rotation, a 206-stock small/mid-cap screen, a 6-stock model book with sector caps and inverse-vol weights) → LLM second opinion → daily conclusion → team dashboard → event alerts → health check
+- **Daily chain (launchd, 06:00 + 07:30 backup):** newsletter ingestion (Gmail IMAP) → market snapshot (yfinance + gs-quant analytics: rotation, a 206-stock small/mid-cap screen, an equal-weight model book across all stocks passing the filter — rankings are shown for information only after the Nov 2026 validation) → LLM second opinion → daily conclusion → team dashboard → event alerts → health check
 - **Observability:** lock files, per-step timeouts, a 14:00 watchdog that opens and closes Jira incidents, and a log of every failure mode I hit (silent launchd failures, `set -e` + `pipefail`, stale holiday data)
 - **Paper tracking:** the pipeline records what it said each day and grades itself — the only bias-free track record
 - **Research (`ml/`):** leakage-free panels, time-ordered CV, cost-aware evaluation and an experiment ledger. Headline sentiment (DistilBERT vs. a 78-word lexicon), post-earnings drift, and 10-K/10-Q text change — results are reported even when they are negative

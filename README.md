@@ -33,10 +33,6 @@ Built alongside the Bloomberg Global Trading Challenge 2026; see also [risk-lab]
 | [`tools/bruno/`](tools/bruno/README.md) | 파이프라인이 부르는 외부 API(Slack·Jira·FXMacroData)를 손으로 쏴 보는 Bruno 요청 모음 |
 | [`tools/api/`](tools/api/README.md) | quant DB 를 읽는 FastAPI + pytest(합성 데이터) — PR 마다 GitHub Actions 가 api·research 테스트를 돈다 |
 
-> 🔒 **비공개 저장소다. 공개로 바꾸지 말 것** — `personal/` 은 gitignore 되지만
-> 자동화 스크립트에 개인 메일 주소·경로·구독 목록이 들어 있다.
-> 2026-08-19 에 회사용 위키·자동화는 전부 걷어냈다(회사 정본은 `oursymbol/oao-wiki`).
-
 ---
 
 ## 매일 도는 것

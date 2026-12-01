@@ -20,6 +20,7 @@ S&P 500 횡단면·변동성·실적 연구가 같이 쓰는 재료와 잣대. �
 | `agent_kernel.py` · `agent_alpha_mcp.py` | 에이전트 코드 실행 프로세스(라벨 없음) · Claude Code(`claude -p`)용 MCP 도구 서버 |
 | `test_agent_alpha.py` | 격리·누수·봉인·세션 루프·MCP 점검 (29개, API 호출 없음) |
 | `event_cal.py` | 공시 이벤트 달력 — 10-K/10-Q 예정 이벤트(정규식 0단계 · Claude Code LLM 파일럿 1단계)와 실적 밖 4σ 변동 — 결과는 `STUDIES.md` |
+| `riskport.py` | 위험 기반 비중 — EW 대비 역변동성(후행·HAR)·최소분산·HRP·ERC, 월 재조정·비용 뒤 샤프 차(블록 부트스트랩·Holm·DSR) — 결과는 `STUDIES.md` |
 | `STUDIES.md` | 연구별 결과 요약 |
 
 ## 경로

@@ -369,3 +369,47 @@ API 키로 돌리려면 `TA_BACKEND=anthropic` + `.automation/.anthropic.env`(`A
 
 **알림을 나눈 이유**: 시장·뉴스는 팀과 공유할 값이 있지만, 자동화가 고장 났다는
 점검 알림은 팀이 볼 이유가 없다.
+
+---
+
+## 데이터 검증 · 티어시트 · DuckDB (2026-11-30)
+
+도구 셋을 한 번에 들였다. 공통 원칙: **체인을 막지 않는다.** 아침 체인은 매일 `.automation/.venv` 를 쓰므로
+새 패키지는 기존 패키지를 하나도 바꾸지 않는 설치만 했다(`pip freeze` 비교: 추가만 있고 변경 0).
+
+**설치 줄** (이 venv 에는 requirements 파일이 없다 — 버전은 여기에 못 박는다):
+```bash
+.automation/.venv/bin/python -m pip install pandera==0.36.0 quantstats==0.0.86
+```
+함께 들어온 것: matplotlib 3.11.2 · seaborn 0.13.2 · pydantic 2.14.4 · tabulate · typeguard · pillow 등(기존 pandas 3.0.5·numpy 2.3.5 그대로).
+DuckDB 는 이 venv 에 안 깐다 — `tools/db/duck.py` 가 `uv run` 의 PEP 723 머리(`duckdb==2.0.1`)로 임시 환경에서 돈다.
+
+### 산출물 값 검증 — `lib/schemas.py` (pandera)
+
+건강검진은 "파일이 생겼나"만 봤다. 파일이 있어도 안이 망가진 경우 — 휴장일 묵은 종가, 비중 합 101%,
+진입가 빈 종목, 범위 밖 VIX — 는 못 잡았다(README '겪은 함정'). 열·타입·범위·널·신선도를 스키마로 적었다.
+대상: `regime-log.jsonl` · `book-log.jsonl`(스냅샷 한 줄로 요약해서) · `agent-log.jsonl` · `_backtest/latest.json` ·
+그날 `시장데이터.md`(레짐 줄·`종목 후보`·`모델 포트폴리오` 표).
+
+- **신선도**: 기대 종가일 = 점검일 전날 이전의 가장 가까운 평일. 영업일로 **2일 이상** 늦으면 묵은 데이터(1일은 휴장 하루로 봐 준다).
+  미국 휴장 달력을 안 쓴 건 달력 패키지가 깨질 때 점검이 조용해지는 걸 피하려고다.
+- **시장데이터.md 는 LLM 이 쓴 글**이라 표 모양이 날마다 다르다(`구분` 열이 있다 없다, `섹터` 열이 없다 등). 그래서 있는 열만 보고,
+  못 찾은 절은 건너뛴다. 2026-08-07~11-29 의 99개 파일 전부를 돌려 오탐이 0 이 되도록 맞췄다(맞추는 동안 '(미배분)' 줄·정수 비중·표가 둘로 갈린 경우가 걸렸다).
+- **경고 수준**: `health-check.sh` 가 `.venv` 의 파이썬으로 이걸 부르고, 위반은 `PROBLEMS`(🔴)가 아니라 `WARNINGS` 로 모아
+  로그에 `경고:` 줄로 전부, 메시지 본문엔 `⚠️ 데이터 검증 경고 N건` + 3건까지. 🔴 가 아니라서 `ERRORS` 되먹임에 안 섞이고
+  체인·감시견에는 영향이 없다. 검증기가 죽거나 venv 가 없으면 그 사실도 경고로만 남기고 계속한다. 한 달 돌려 오탐이 없으면 PROBLEMS 로 올린다.
+- **묵은 값 판정은 좁게**: 화~금 실행인데 직전 줄과 VIX·브레드스가 똑같은 regime 줄만 '묵은 값?' 으로 본다 —
+  토·일·월 실행은 같은 금요일 종가를 받아 같은 게 정상이다(§paper_track dedupe 와 같은 사정).
+
+### 티어시트 — `paper_track.py tearsheet` (quantstats)
+
+`score` 는 스냅샷마다 "그날 사서 오늘까지"를 따로 재서 평균한다 — 스냅샷끼리 기간이 겹쳐 하나의 수익률 계열이 안 나온다.
+티어시트는 다르게 읽는다: **그날그날 기록된 최신 북을 들고 있었다면**(스냅샷 i 를 d_i 종가에 사서 d_{i+1} 까지, 합이 1 미만이면 나머지는 현금 0%)
+이은 일간 수익률 vs ACWI 를 quantstats 로 `.automation/reports/paper-tearsheet.html`(gitignore)에 쓴다. 🔴 손절·익절은 적용하지 않는다(score 의 '손절적용'과 다르다) ·
+종가 진입·슬리피지 0 이라 낙관 쪽이다 · 거래일 60일 미만이면 샤프 같은 연환산 지표가 아무것도 말해주지 못한다고 출력에 경고한다.
+quantstats 0.0.86 은 이 venv 의 pandas 3.0.5 에서 별 문제 없이 돌았다(고정·우회 불필요). 체인이 import 하는 경로에는 안 올리려고 `import quantstats` 를 이 명령 안에서만 한다.
+
+### DuckDB — `tools/db/duck.py`
+
+PostgreSQL(load.py)은 적재가 필요하다. DuckDB 는 parquet·jsonl 을 **뷰로만 등록**하고 바로 질문한다(연구 캐시 `QA_RESEARCH_RUNS`, 실험 장부, personal/10-market).
+읽기 전용: 단일 SELECT·DESCRIBE·SUMMARIZE·SHOW·EXPLAIN 만 받고 나머지는 거절. 뷰 목록과 예제는 [tools/db/README.md](../tools/db/README.md).

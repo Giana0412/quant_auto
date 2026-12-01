@@ -31,7 +31,7 @@ Built alongside the Bloomberg Global Trading Challenge 2026; see also [risk-lab]
 | [`.automation/NOTES.md`](.automation/NOTES.md) | 스크립트마다 **왜 이렇게 만들었나** (설계 메모) |
 | [`wiki/`](wiki/index.md) | 무엇을 알고 어떻게 알았나 — 대회 규정·자문·결정 로그·실측 결과 |
 | Jira `KAN` | 할 일과 장애 기록 (아래 [작업 흐름](#작업-흐름)) |
-| [`tools/db/`](tools/db/README.md) | personal/10-market 을 로컬 PostgreSQL 로 옮겨 SQL 로 질문하기 (DBeaver 연습) |
+| [`tools/db/`](tools/db/README.md) | personal/10-market 을 로컬 PostgreSQL 로 옮겨 SQL 로 질문하기 (DBeaver 연습) + `duck.py` — 적재 없이 파일(parquet 캐시·실험 장부·기록)을 DuckDB 로 바로 질문 |
 | [`tools/bruno/`](tools/bruno/README.md) | 파이프라인이 부르는 외부 API(Slack·Jira·FXMacroData)를 손으로 쏴 보는 Bruno 요청 모음 |
 | [`tools/api/`](tools/api/README.md) | quant DB 를 읽는 FastAPI + pytest(합성 데이터) — PR 마다 GitHub Actions 가 api·research 테스트를 돈다 |
 
@@ -86,6 +86,8 @@ PY=.automation/.venv/bin/python
 $PY .automation/market_metrics.py                # 시장 지표만 (LLM 없이)
 $PY .automation/event_alerts.py --dry-run        # 이벤트 알림 미리보기
 $PY .automation/econ_calendar.py [--merge]       # 경제지표 일정 긁기 (--merge 로 캘린더에 반영)
+$PY .automation/paper_track.py tearsheet         # 페이퍼 기록 → quantstats HTML (.automation/reports/, gitignore)
+$PY .automation/lib/schemas.py [YYMMDD]          # 산출물 값 검증(pandera) — 건강검진이 부르는 그것. 위반은 `경고:` 줄로
 $PY .automation/log_trade.py AAPL buy 230.50 --shares 100 --sector 기술 --note "..."   # 실제 체결 기록
 
 python3 .automation/check_prompts.py             # 프롬프트 문자열 끊김 검사
@@ -112,14 +114,14 @@ touch .automation/logs/.skip-$(TZ=Asia/Seoul date +%y%m%d)
 |---|---|---|
 | `newsletter_fetch.py` · `archive-newsletters.sh` | ① | 뉴스레터 수집·다이제스트 |
 | `market_metrics.py` · `market-snapshot.sh` | ② | 로테이션·스크리닝(중소형 위주 206종목)·모델 북(6종목, 섹터 상한, 역변동성)·청산 후보·빌드업·매크로일정 |
-| `paper_track.py` | ② | 매일 북을 기록하고 스스로 채점 — 유일한 편향 없는 성적 |
+| `paper_track.py` | ② | 매일 북을 기록하고 스스로 채점 — 유일한 편향 없는 성적. `tearsheet` 는 기록을 이은 일간 수익률의 quantstats HTML 리포트(`.automation/reports/`) |
 | `lseg_reports.py` · `research_feeds.py` | ② | LSEG 주간 리포트·기관 리서치 링크 (robots.txt 준수) |
 | `watchlist.py` | ② | 팀원 조사 종목 창구 (`add`/`drop`/`list`) |
 | `agent_review.py` · `claude_cli_llm.py` | ③ | TradingAgents 세컨드 오피니언 — LLM 은 구독(`claude -p`) |
 | `daily-conclusion.sh` | ④ | 오늘의 결론 작성·발송 |
 | `push_briefing.py` · `dashboard-push.sh` | ⑤ | 팀 대시보드로 |
 | `event_alerts.py` · `econ_calendar.py` · `calendar_export.py` | ⑥ | 이벤트 알림, 일정 수집(Fed·BEA·FXMacroData), `.ics` 내보내기 |
-| `health-check.sh` · `chain-watchdog.sh` · `jira_incident.py` | ⑦ · 14:00 | 점검, 감시견, Jira 인시던트 |
+| `health-check.sh` · `chain-watchdog.sh` · `jira_incident.py` | ⑦ · 14:00 | 점검, 감시견, Jira 인시던트. 점검은 `lib/schemas.py`(pandera)로 산출물 **값**도 본다(경고 수준) |
 | `strategy_backtest.py` | 주간 | 로테이션 walk-forward 백테스트 (🔴 숫자는 창 정렬 노이즈가 크다) |
 | `momentum_screen.py` · `news_sentiment.py` | 손 | 공격형 스크리너, 뉴스 센티멘트 ↔ 가격 반응 |
 | `log_trade.py` · `decision_log.py` | 손 | 실제 체결·결정 기록 |

@@ -45,3 +45,6 @@ wiki/advice/
 
 # 구독 발신자 목록 — 개인 정보. senders.example.json 만 커밋한다.
 .automation/senders.json
+
+# 운영 산출물 리포트 (quantstats 티어시트 등) — 돌릴 때마다 새로 나온다
+.automation/reports/

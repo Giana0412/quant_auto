@@ -43,6 +43,8 @@ score : 과거 스냅샷을 오늘 가격으로 다시 재서 **벤치마크 대
   .automation/.venv/bin/python .automation/paper_track.py record   # 오늘 북 저장
   .automation/.venv/bin/python .automation/paper_track.py score    # 누적 성적
   .automation/.venv/bin/python .automation/paper_track.py score --detail
+  .automation/.venv/bin/python .automation/paper_track.py tearsheet [--kind defensive|equal_weight]
+      → quantstats HTML 리포트(.automation/reports/, gitignore). 아래 build_returns 주석 참고.
 """
 import json
 import sys
@@ -335,12 +337,79 @@ def cmd_score(detail=False):
     return 0
 
 
+# ── quantstats 티어시트 ───────────────────────────────────────────────────
+TEARSHEET = Path(".automation/reports/paper-tearsheet.html")
+
+
+def build_returns(rows, px, bench_col):
+    """스냅샷 기록을 **이어 붙인 일간 수익률**(북, 벤치)로 바꾼다.
+
+    score 는 스냅샷마다 "그날 사서 오늘까지"를 따로 재서 평균한다(스냅샷끼리 겹친다). quantstats 는
+    하나의 일간 수익률 계열이 필요해서 다르게 읽는다: **그날그날 기록된 최신 북을 들고 있었다면**.
+    스냅샷 i 의 북은 종가 d_i 에 사서 d_{i+1} 종가까지 들고(다음 스냅샷에서 갈아탄다), 마지막 북은 오늘까지.
+    비중 합이 1 미만인 부분은 현금 0% 다.
+
+    🔴 score 와 다른 점 — **손절·익절 규칙을 적용하지 않는다**(규칙 반영은 score 의 '손절적용' 열).
+    그리고 같은 낙관 가정(종가 진입·슬리피지 0)을 갖는다. 가격이 없는 종목은 그 날 0% 로 둔다(현금).
+    반환: (북 수익률 Series, 벤치 수익률 Series, 가격 없는 (종목, 스냅샷일) 목록)
+    """
+    ret = px.pct_change(fill_method=None)
+    snaps, missing = sorted(rows, key=lambda r: r["date"]), []
+    out = []
+    for i, r in enumerate(snaps):
+        d0 = pd.Timestamp(r["date"])
+        d1 = pd.Timestamp(snaps[i + 1]["date"]) if i + 1 < len(snaps) else ret.index[-1]
+        seg = ret[(ret.index > d0) & (ret.index <= d1)]
+        w = {s: x for s, x in r["book"].items() if s in ret.columns}
+        missing += [(s, r["date"]) for s in r["book"] if s not in ret.columns]
+        out.append((seg[list(w)].fillna(0.0) * pd.Series(w)).sum(axis=1) if w else seg.iloc[:, 0] * 0.0)
+    book = pd.concat(out) if out else pd.Series(dtype=float)
+    book = book[~book.index.duplicated(keep="last")].sort_index()
+    bench = ret[bench_col].reindex(book.index).fillna(0.0)
+    return book, bench, missing
+
+
+def cmd_tearsheet(argv):
+    """페이퍼 기록 전체를 quantstats HTML 티어시트로. 인자: --kind K (기본: 전부 시간순으로 이음)."""
+    import quantstats as qs      # 무거워서 이 명령에서만 가져온다 (체인이 import 하는 경로에 안 올린다)
+    kind = argv[argv.index("--kind") + 1] if "--kind" in argv else None
+    rows, merged = _dedupe([r for r in _read() if kind in (None, r.get("kind"))])
+    if len(rows) < 2:
+        print("[티어시트] 스냅샷이 2건 미만이다", file=sys.stderr)
+        return 1
+    syms = sorted({s for r in rows for s in r["book"]})
+    start = (pd.Timestamp(min(r["date"] for r in rows)) - pd.Timedelta(days=7)).date().isoformat()
+    px = yf.download(syms + [BENCH_TICKER], start=start, interval="1d",
+                     progress=False, auto_adjust=True)["Close"]
+    if BENCH_TICKER not in px.columns:
+        print(f"벤치마크({BENCH_TICKER})를 못 받았다", file=sys.stderr)
+        return 1
+    book, bench, missing = build_returns(rows, px, BENCH_TICKER)
+    book.index, bench.index = book.index.tz_localize(None), bench.index.tz_localize(None)
+    book.name, bench.name = "북", BENCH_TICKER
+    TEARSHEET.parent.mkdir(parents=True, exist_ok=True)
+    qs.reports.html(book, benchmark=bench, output=str(TEARSHEET), periods_per_year=252,
+                    title=f"페이퍼 트래킹 — 북 vs {BENCH_TICKER} ({book.index[0].date()}~{book.index[-1].date()})")
+    print(f"[티어시트] {TEARSHEET} · 거래일 {len(book)} · 스냅샷 {len(rows)}건"
+          f"{f' (중복 {merged}건 합침)' if merged else ''}")
+    print(f"  누적 북 {qs.stats.comp(book):+.2%} · 벤치 {qs.stats.comp(bench):+.2%} · "
+          f"샤프 {qs.stats.sharpe(book):.2f} · 최대낙폭 {qs.stats.max_drawdown(book):.2%}")
+    if missing:
+        print(f"  ⚠️ 가격 없는 종목 {len(missing)}건 → 그 날 현금(0%) 처리: "
+              f"{', '.join(sorted({s for s, _ in missing})[:8])}")
+    if len(book) < 60:
+        print(f"  ⚠️ 거래일 {len(book)}일 — 연환산 지표(샤프·변동성)는 표본이 짧아 아무것도 말해주지 못한다.")
+    return 0
+
+
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("record", "score"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("record", "score", "tearsheet"):
         print(__doc__.split("사용:")[-1].strip())
         return 1
     if sys.argv[1] == "record":
         return cmd_record()
+    if sys.argv[1] == "tearsheet":
+        return cmd_tearsheet(sys.argv[2:])
     return cmd_score("--detail" in sys.argv)
 
 

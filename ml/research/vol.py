@@ -28,6 +28,12 @@ CV          cv.walk_forward(date, label_end_h, first_test=2017-01, refit 12개�
   HAR-stock  같은 식을 종목별 OLS (학습 250행 미만 종목은 풀링 계수)
   HAR-mkt    HAR + SPY 의 lv1·lv5·lv22
   EWMA       RiskMetrics σ²_t = 0.94 σ²_{t−1} + 0.06 r_t², 모든 h 에 같은 값. 로그 예측 = log σ² + 검증 평균 잔차.
+  GARCH      종목별 GARCH(1,1), 평균 0, 정규 QMLE (arch 패키지). 폴드마다 검증 시작 전 수익 전부(확장창)로 적합,
+             모수 고정 후 필터링으로 t 까지의 σ²_{t+1|t}, h 일 평균은 해석적 다단계 예측
+             mean_{k=1..h} [ω Σ_{i<k−1} φ^i + φ^{k−1} σ²_{t+1|t}], φ = α + γ/2 + β. 로그·분산 예측은 EWMA 와 같게
+             (검증 평균 잔차 이동, 배율 c). 학습 500 관측 미만·미수렴 종목은 그 폴드의 횡단면 중앙값 (α, γ, β)에
+             분산 목표 ω = var(r)(1 − φ) (학습 수익이 없으면 중앙값 ω).
+  GJR-GARCH  위와 같고 레버리지 항 γ·1{r<0}·r² 추가 (Glosten–Jagannathan–Runkle 1993).
   HARX-lin   아래 전체 피처를 넣은 선형 OLS — "정보"와 "비선형"을 가르는 대조군
   LGBM-HAR   HAR 피처 3개만 넣은 LightGBM — 비선형만의 몫
   LGBM-full  HAR + lv66 + 시장 + β + 레버리지 + 실적 + 거래대금
@@ -423,6 +429,116 @@ def run_lstm(D: pd.DataFrame, folds_by_h: dict, verbose: bool = True):
     return out
 
 
+# ── GARCH (arch) ────────────────────────────────────────────────────────
+
+GARCH_MODELS = {"GARCH": 0, "GJR-GARCH": 1}      # 이름 → 비대칭 차수 o
+GARCH_MIN = 500
+
+
+def _garch_fit(args):
+    """한 종목 학습 수익(%, NaN 없음) → (ω, α, γ, β) 또는 None(짧음·미수렴)."""
+    r, o = args
+    if len(r) < GARCH_MIN:
+        return None
+    from arch import arch_model
+    try:
+        res = arch_model(r, mean="Zero", vol="GARCH", p=1, o=o, q=1, dist="normal",
+                         rescale=False).fit(disp="off", show_warning=False)
+    except Exception:
+        return None
+    if res.convergence_flag != 0:
+        return None
+    p = res.params
+    return float(p["omega"]), float(p["alpha[1]"]), float(p.get("gamma[1]", 0.0)), float(p["beta[1]"])
+
+
+def garch_path(r: np.ndarray, w: float, a: float, g: float, b: float) -> np.ndarray:
+    """모수 고정 필터링. r(%, NaN 없음) → nxt[t] = σ²_{t+1|t} (r_t 까지 정보).
+    초기값은 arch 와 같다: 앞 75개 r² 의 0.94 지수가중 평균 bc 로 σ²_0 = ω + (α + γ/2 + β)·bc."""
+    from scipy.signal import lfilter
+    r2 = r ** 2
+    k = min(75, len(r))
+    wt = 0.94 ** np.arange(k)
+    bc = float(np.sum(wt * r2[:k]) / wt.sum())
+    s0 = w + (a + g / 2 + b) * bc
+    u = w + (a + g * (r < 0)) * r2
+    nxt, _ = lfilter([1.0], [1.0, -b], u, zi=[b * s0])
+    return nxt
+
+
+def garch_h_coef(w: float, a: float, g: float, b: float, h: int) -> tuple[float, float]:
+    """h 일 평균 분산 예측 = A + B·σ²_{t+1|t} (정규 → E[1{r<0}] = 1/2)."""
+    phi = a + g / 2 + b
+    A = B = 0.0
+    acc = 0.0                                   # ω Σ_{i<k−1} φ^i
+    for k in range(1, h + 1):
+        B += phi ** (k - 1)
+        A += acc
+        acc = acc * phi + w
+    return A / h, B / h
+
+
+def run_garch(D: pd.DataFrame, folds_by_h: dict, o: int, verbose: bool = True):
+    """폴드(검증 시작일)마다 종목별 적합 → 검증·시험 행 예측. 반환 {h: (pred_log, pred_var)}."""
+    from concurrent.futures import ProcessPoolExecutor
+    raw = panel.load_raw()
+    R = raw.C.pct_change(fill_method=None) * 100.0
+    sess = R.index.to_numpy()
+    series = {}
+    for j in np.unique(D["j"].to_numpy()):
+        x = R.iloc[:, j].to_numpy("float64")
+        ok = np.flatnonzero(np.isfinite(x))
+        series[j] = (ok, x[ok])                 # 세션 번호, 수익(%) — 결측 세션은 건너뛰고 이어 붙인다
+    t_all, j_all = D["t"].to_numpy(), D["j"].to_numpy()
+    params = {}                                 # 검증 시작일 → {j: (ω, α, γ, β)}
+    out = {h: (np.full(len(D), np.nan), np.full(len(D), np.nan)) for h in HORIZONS}
+    for h in HORIZONS:
+        y, rv = D[f"y_{h}"].to_numpy(), D[f"rv_{h}"].to_numpy()
+        for f in folds_by_h[h]:
+            cut = D["date"].iloc[f.val].min() if len(f.val) else f.test_start
+            t_cut = int(np.searchsorted(sess, np.datetime64(cut)))   # 🔴 이 세션 이전 수익만 적합에
+            if cut not in params:
+                t0 = time.time()
+                js = list(series)
+                trains = [series[j][1][series[j][0] < t_cut] for j in js]
+                with ProcessPoolExecutor(6) as ex:
+                    fits = list(ex.map(_garch_fit, [(r, o) for r in trains], chunksize=8))
+                good = [p for p in fits if p is not None]
+                med = np.median(np.array(good), axis=0)
+                P = {}
+                for j, r, p in zip(js, trains, fits):
+                    if p is None:
+                        _, a, g, b = med
+                        phi = a + g / 2 + b
+                        w = float(np.var(r) * (1 - phi)) if len(r) >= 60 and phi < 1 else float(med[0])
+                        p = (w, a, g, b)
+                    P[j] = p
+                params[cut] = P
+                if verbose:
+                    print(f"    GARCH o={o} 적합 {pd.Timestamp(cut).date()} 이전: 수렴 {len(good)}/{len(js)} · "
+                          f"중앙값 α {med[1]:.3f} γ {med[2]:.3f} β {med[3]:.3f} · {time.time() - t0:.0f}초", flush=True)
+            P = params[cut]
+            rows = np.concatenate([f.val, f.test])
+            fc = np.full(len(D), np.nan)
+            for j in np.unique(j_all[rows]):
+                ix = rows[j_all[rows] == j]
+                sidx, r = series[j]
+                w, a, g, b = P[j]
+                nxt = garch_path(r, w, a, g, b)
+                pos = np.searchsorted(sidx, t_all[ix])
+                okp = (pos < len(sidx)) & (sidx[np.minimum(pos, len(sidx) - 1)] == t_all[ix])
+                A, B = garch_h_coef(w, a, g, b, h)
+                fc[ix[okp]] = (A + B * nxt[pos[okp]]) / 1e4          # % → 소수 분산
+            fc = np.maximum(fc, FLOOR)
+            va = f.val[np.isfinite(y[f.val]) & np.isfinite(fc[f.val])]
+            gv = np.log(fc[va])
+            bsh = float(np.mean(y[va] - gv))
+            c = float(np.mean(rv[va] / fc[va]))
+            out[h][0][f.test] = np.log(fc[f.test]) + bsh
+            out[h][1][f.test] = fc[f.test] * c
+    return out
+
+
 # ── 평가 ────────────────────────────────────────────────────────────────
 
 def losses(D, h, pl, pv):
@@ -464,7 +580,7 @@ def kupiec(n_exc: int, n: int, p: float = 0.01) -> tuple[float, float]:
 
 # ── 실행 ────────────────────────────────────────────────────────────────
 
-MODELS = ["HAR", "HAR-stock", "HAR-mkt", "EWMA", "HARX-lin", "LGBM-HAR", "LGBM-full", "LGBM-noearn",
+MODELS = ["HAR", "HAR-stock", "HAR-mkt", "EWMA", "GARCH", "GJR-GARCH", "HARX-lin", "LGBM-HAR", "LGBM-full", "LGBM-noearn",
           "LGBM-nolev", "LGBM-sched", "LSTM"]
 SENSITIVITY = {"LGBM-sched"}          # 🔴 사전 공지 가정 — Holm 가족·주 결과 밖
 
@@ -497,6 +613,8 @@ def fit(only=None):
         t0 = time.time()
         if name == "LSTM":
             res = run_lstm(D, F)
+        elif name in GARCH_MODELS:
+            res = run_garch(D, F, GARCH_MODELS[name])
         else:
             res = {}
             for h in HORIZONS:
@@ -507,8 +625,10 @@ def fit(only=None):
             np.savez_compressed(_path(name, h), pl=pl.astype("float32"), pv=pv.astype("float64"))
             mask = np.isfinite(D[f"y_{h}"].to_numpy()) & np.isfinite(pl)
             m = metrics(D, h, pl, pv, mask)
-            registry.log(STUDY, f"{name}-h{h}", dict(model=name, h=h, features=features(name, h) if name != "LSTM" else
-                                                     f"seq{LOOK}[r,logr2,mkt]", first_test=FIRST_TEST, refit=12,
+            spec = (f"seq{LOOK}[r,logr2,mkt]" if name == "LSTM" else
+                    f"arch GARCH(1,{GARCH_MODELS[name]},1) zero-mean normal, per-stock" if name in GARCH_MODELS
+                    else features(name, h))
+            registry.log(STUDY, f"{name}-h{h}", dict(model=name, h=h, features=spec, first_test=FIRST_TEST, refit=12,
                                                      val=12, floor=FLOOR), m)
             print(f"  {name:<12} h={h:<2} MSE-log {m['mse_log']:.4f} QLIKE {m['qlike']:.4f} IC {m['ic_mean']:+.3f}"
                   f" ({time.time() - t0:.0f}초)", flush=True)
@@ -565,7 +685,7 @@ def report():
             say(f"  {n:<12} {r['mse_log']:8.4f} {r['mse_imp']:+6.2f} {r['mse_dm']:+6.2f} {r['qlike']:7.4f} "
                 f"{r['qlike_imp']:+6.2f} {r['qlike_dm']:+6.2f} {r['ic']:+6.3f} {r['ic_t']:+6.1f}")
         # 같은 정보에서 비선형만의 몫: LGBM-full vs HARX-lin (기준 = 선형). Holm 가족에 넣는다.
-        for a_, b_ in (("LGBM-full", "HARX-lin"), ("LSTM", "HARX-lin")):
+        for a_, b_ in (("LGBM-full", "HARX-lin"), ("LSTM", "HARX-lin"), ("HARX-lin", "GJR-GARCH")):
             if a_ in names and b_ in names:
                 r = dict(model=f"{a_}|vs-{b_}", h=h)
                 la_m, la_q = losses(D, h, *preds[a_])
@@ -625,13 +745,14 @@ def report():
     T.loc[fam.index, "mse_holm"] = adj[:k]
     T.loc[fam.index, "qlike_holm"] = adj[k:]
     say()
-    say(f"── Holm (가족 = {len(pv)}개 DM 비교: {fam['model'].nunique()}개 비교(HAR 대비 9 + vs-HARX-lin 2) × {len(HORIZONS)} h × 2 손실, 민감도 {sorted(SENSITIVITY)} 제외) ──")
+    say(f"── Holm (가족 = {len(pv)}개 DM 비교: {fam['model'].nunique()}개 비교(HAR 대비 {(~fam['model'].str.contains('|', regex=False)).sum() // len(HORIZONS)} + 쌍대 {fam['model'].str.contains('|', regex=False).sum() // len(HORIZONS)}) × {len(HORIZONS)} h × 2 손실, 민감도 {sorted(SENSITIVITY)} 제외) ──")
     say(f"  {'모델':<22} {'h':>3} {'MSE Δ%':>7} {'DM t':>6} {'Holm p':>8} {'QLIKE Δ%':>9} {'DM t':>6} {'Holm p':>8}")
     for _, r in T[T["model"] != "HAR"].iterrows():
         say(f"  {r['model']:<22} {r['h']:>3} {r['mse_imp']:+7.2f} {r['mse_dm']:+6.2f} {r.get('mse_holm', np.nan):8.1e} "
             f"{r['qlike_imp']:+9.2f} {r['qlike_dm']:+6.2f} {r.get('qlike_holm', np.nan):8.1e}")
     say("  Δ% = 기준(HAR, 또는 'a|vs-b' 행은 b) 대비 평균 손실 감소율 (양수 = 개선). DM t < 0 = 그 모델 손실이 작다.")
-    say("  HLN 보정, lag = max(h−1, NW). Holm 가족에 'vs-HARX-lin'(같은 정보에서 비선형만의 몫) 비교도 포함.")
+    say("  HLN 보정, lag = max(h−1, NW). Holm 가족에 쌍대 비교(vs-HARX-lin = 같은 정보에서 비선형만의 몫, "
+        "HARX-lin|vs-GJR-GARCH = 선형 HAR-X 가 표준 GARCH 를 넘나)도 포함.")
     # VaR
     say()
     say("── 1일 99% VaR (h=1 분산 예측) " + "─" * 40)
@@ -642,7 +763,7 @@ def report():
     F1 = folds_for(D)[1]
     var_rows = []
     say(f"  {'모델':<12} {'q':>5} {'위반율':>7} {'Kupiec LR':>10} {'p':>7} {'종목 기각%':>9} {'평균 VaR%':>9}")
-    for n in [x for x in ("HAR", "EWMA", "HAR-mkt", "HARX-lin", "LGBM-full", "LGBM-noearn", "LSTM") if x in names]:
+    for n in [x for x in ("HAR", "EWMA", "GARCH", "GJR-GARCH", "HAR-mkt", "HARX-lin", "LGBM-full", "LGBM-noearn", "LSTM") if x in names]:
         pv = preds[n][1]
         sig = np.sqrt(pv)
         for qn in ("normal", "fhs"):

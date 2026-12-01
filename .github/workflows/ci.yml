@@ -39,4 +39,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uv run --no-project --python 3.13 --with numpy --with pandas --with scipy --with scikit-learn --with pytest python -m pytest -q research/test_research.py
+      - run: uv run --no-project --python 3.13 --with numpy --with pandas --with scipy --with scikit-learn --with arch --with pytest python -m pytest -q research/test_research.py

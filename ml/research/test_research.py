@@ -512,3 +512,23 @@ def test_riskport_bootstrap_detects_and_nulls():
     assert rp.boot_sr_diff(better, e, B=1000)["p"] < 0.02
     b = rp.boot_sr_diff(same, e, B=500, seed=5)
     assert b == rp.boot_sr_diff(same, e, B=500, seed=5)                # 시드 고정 재현
+
+
+def test_garch_path_matches_arch():
+    """vol.garch_path(모수 고정 필터)·garch_h_coef(해석적 다단계)가 arch 와 같은 값을 낸다."""
+    from arch import arch_model
+
+    from research import vol
+    rng = np.random.default_rng(7)
+    r = rng.standard_t(6, 2500) * 1.3
+    for o in (0, 1):
+        res = arch_model(r, mean="Zero", vol="GARCH", p=1, o=o, q=1, rescale=False).fit(disp="off")
+        p = res.params
+        w, a, g, b = p["omega"], p["alpha[1]"], p.get("gamma[1]", 0.0), p["beta[1]"]
+        nxt = vol.garch_path(r, w, a, g, b)
+        # nxt[t] = σ²_{t+1|t} ↔ arch 의 조건부 분산 t+1
+        np.testing.assert_allclose(nxt[:-1], res.conditional_volatility[1:] ** 2, rtol=1e-8)
+        fc = res.forecast(horizon=22, start=2000, reindex=False).variance.to_numpy()
+        for h in (1, 5, 22):
+            A, B = vol.garch_h_coef(w, a, g, b, h)
+            np.testing.assert_allclose(A + B * nxt[2000:], fc[:, :h].mean(axis=1), rtol=1e-8)

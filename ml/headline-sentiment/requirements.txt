@@ -6,3 +6,4 @@ scikit-learn==1.9.1
 torch==2.14.1
 transformers==5.20.2
 yfinance==1.7.0
+arch==9.0.0

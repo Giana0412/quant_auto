@@ -161,6 +161,12 @@ def fetch(limit: int | None = None):
     D = A.build()
     ev = attach(dedupe(raw_events()), D)
     ev = ev[ev["eligible"]]
+    if PARSED.exists():             # 예전 실행이 기록한 받기 실패(fetch:*)는 지우고 다시 받는다
+        P0 = pd.read_parquet(PARSED)
+        bad = P0["err"].fillna("").str.startswith("fetch:")
+        if bad.any():
+            P0[~bad].to_parquet(PARSED)
+            print(f"  이전 받기 실패 {bad.sum():,}건 지우고 다시 받음", flush=True)
     done = set(pd.read_parquet(PARSED)["rcept_no"]) if PARSED.exists() else set()
     todo = ev[~ev["rcept_no"].isin(done)]
     if limit:
@@ -177,11 +183,32 @@ def fetch(limit: int | None = None):
         pd.concat([old, new] if old is not None else [new], ignore_index=True).to_parquet(PARSED)
         buf.clear()
 
+    import signal
+
+    def _alarm(*_):
+        raise TimeoutError("dart document timeout")
+    signal.signal(signal.SIGALRM, _alarm)
+    n_to, fails, streak = 0, {}, 0
     for k, rno in enumerate(todo["rcept_no"], 1):
         try:
-            p = parse_doc(r.document(rno))
-        except Exception as e:      # 한 건 실패가 전체를 막지 않게
-            p = dict(err=f"fetch:{type(e).__name__}")
+            signal.alarm(30)        # 🔴 OpenDartReader 요청에는 시간 제한이 없다 — 끊긴 연결에서 무한 대기한 적이 있다
+            html = r.document(rno)
+            signal.alarm(0)
+            streak = 0
+        except Exception as e:      # 받기 실패(시간 초과·연결·DART 상태 오류)는 기록하지 않음 → 다음 실행에서 다시 받는다
+            signal.alarm(0)
+            key = type(e).__name__ + (f":{e.args[0].get('status')}" if e.args and isinstance(e.args[0], dict) else "")
+            fails[key] = fails.get(key, 0) + 1
+            n_to += 1
+            streak += 1
+            if streak >= 5:         # 연속 실패 = 요청 제한일 가능성 → 쉬었다 간다
+                print(f"  연속 실패 {streak} ({key}) → 60초 대기", flush=True)
+                time.sleep(60)
+            continue
+        try:
+            p = parse_doc(html)
+        except Exception as e:      # 파싱 실패는 문서 탓 → 기록
+            p = dict(err=f"parse:{type(e).__name__}")
         p["rcept_no"] = rno
         p["period"] = None if p.get("period") is None else str(p["period"])
         buf.append(p)
@@ -190,6 +217,7 @@ def fetch(limit: int | None = None):
             flush()
             print(f"  {k}/{len(todo)} · {time.time() - t0:.0f}초", flush=True)
     flush()
+    print(f"  받기 실패 {n_to}건 (기록 안 함, 재실행 시 재시도): {fails}")
     P = pd.read_parquet(PARSED)
     print(f"  파싱 결과 {len(P):,} · 실패 {P['err'].notna().sum()} ({P['err'].value_counts().to_dict()})")
 

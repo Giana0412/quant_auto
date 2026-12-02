@@ -92,15 +92,18 @@ def events() -> pd.DataFrame:
     return ev[~ev["is_spac"] & (ev["delist_date"].isna() | (ev["delist_date"] >= "2014-09-01"))].reset_index(drop=True)
 
 
-def build(verbose: bool = True) -> dict:
-    """세션 × 종목 행렬. C = 종가(생애 안 ffill, 밖 NaN), V = 거래량, T = 거래 여부, R = 일간수익(생애 밖 NaN)."""
+def build(verbose: bool = True, start=START, end=END, cal=None, load=None) -> dict:
+    """세션 × 종목 행렬. C = 종가(생애 안 ffill, 밖 NaN), V = 거래량, T = 거래 여부, R = 일간수익(생애 밖 NaN).
+    start·end·cal·load 는 전진 추적(kr.ear_live)용 — 기본값이 KR-1·KR-2 표본이다."""
     t0 = time.time()
     ev = events()
-    cal = L.load_index("KOSPI", START, END).index
-    cal = cal[(cal >= START) & (cal <= END)]
+    if cal is None:
+        cal = L.load_index("KOSPI", start, end).index
+    cal = cal[(cal >= start) & (cal <= end)]
+    load = load or (lambda c: L.load_prices(c, start, end))
     C, V = {}, {}
     for c in ev["code"]:
-        p = L.load_prices(c, START, END)
+        p = load(c)
         if p is None or len(p) == 0:
             continue
         p = p[~p.index.duplicated()]

@@ -9,7 +9,10 @@
 | `coverage.py` | 연도별 커버리지 표 → `COVERAGE.md` |
 | `anomalies.py` | KR-1 연구: 고전 가격 신호 5개, 롱온리 상위 5분위 vs EW, 10bp + 거래세 |
 | `pead.py` | KR-2 연구: DART 잠정실적 공시 뒤 60세션 drift, SUE·EAR 상위 5분위 롱온리 (`fetch` → `run`) |
-| `test_kr.py` | 순수 함수 17개 (네트워크·키 없음) |
+| `ear_neutral.py` | KR-3: KR-2 EAR 초과를 크기·업종(KSIC)·모든 이벤트 기준과 비교 (`industry` → `run`) |
+| `ear_live.py` | KR-4: EAR 전진 추적(페이퍼). `update` 가 목록·가격·본문을 받아 `ear_live_picks.csv` 에 덧붙이고, `report` 가 성과를 낸다. 최종 판정은 2029-04 이후 `report --final` 한 번 |
+| `ear_live_picks.csv` | KR-4 매수 장부(커밋 대상, 덧붙이기만) |
+| `test_kr.py` | 순수 함수 20개 (네트워크·키 없음) |
 
 ## 경로·환경
 

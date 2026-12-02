@@ -220,3 +220,57 @@ def test_pead_calendar_costs():
     assert P["net"].iloc[6] == pytest.approx(-(10e-4 + 0.0018))
     assert P["ex"].iloc[6] == pytest.approx(-(10e-4 + 0.0018))   # 보유 0인 날에도 청산 비용은 초과에서 빠진다
     assert P["ex"].iloc[7] == 0.0
+
+
+def test_ear_neutral_groups():
+    """크기 분위는 적격 종목으로만 경계를 만든다. 업종은 적격 안 5종목 미만·미상을 '기타'로 묶는다."""
+    from kr import ear_neutral as N
+    cap = np.array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1000, np.nan], float)
+    elig = np.array([True] * 10 + [False, False])
+    g = N.size_groups(cap, elig)
+    assert list(g[:10]) == [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]
+    assert g[10] == 4 and g[11] == -1                # 비적격 큰 종목도 같은 경계로 맨 위, 시총 없음은 −1
+    div = np.array(["26"] * 6 + ["21"] * 3 + [None, "26", "58"], dtype=object)
+    ig = N.industry_groups(div, np.array([True] * 10 + [False, False]))
+    assert list(ig) == ["26"] * 6 + ["기타"] * 4 + ["26", "기타"]
+    assert N.division("264") == "26" and N.division(None) is None and N.division("7") is None
+
+
+def test_ear_neutral_bench_uses_prior_month_end():
+    """기준 그룹·적격은 직전 월말 정보만 쓴다: 월말 뒤 행을 바꿔도 그 월말에 정한 그룹은 같다."""
+    from kr import ear_neutral as N
+    nd, n = 340, 4
+    rng = np.random.default_rng(0)
+    R = rng.normal(0, 0.01, (nd, n))
+    me = np.array([310, 330, nd - 1])
+    seen = []
+
+    def groups_at(a):
+        seen.append(a)
+        return np.array([0, 0, 1, 1])
+
+    def elig_at(a):
+        return np.ones(n, bool)
+    hold = [[] for _ in range(nd)]
+    for d in range(311, nd):
+        hold[d] = [0]
+    b = N.matched_bench(R, hold, me, groups_at, elig_at)
+    assert seen == [310, 330]
+    np.testing.assert_allclose(b[311:331], R[311:331, :2].mean(axis=1))
+    assert (b[:311] == 0).all()
+
+
+def test_ear_live_merge_prices_and_ledger():
+    from kr import ear_live as E
+    idx = pd.bdate_range("2026-12-01", periods=6)
+    old = pd.DataFrame({"close": [100, 101, 102, 103, 104, 105.0]}, index=idx)
+    new = pd.DataFrame({"close": [104, 105, 106.0]}, index=pd.bdate_range(idx[4], periods=3))
+    m = E.merge_prices(old, new)
+    assert list(m["close"]) == [100, 101, 102, 103, 104, 105, 106]
+    split = new.assign(close=new["close"] / 2)        # 분할로 수정주가가 바뀌면 전체 다시 받기
+    assert E.merge_prices(old, split) is None
+    led = pd.DataFrame({c: ["x"] for c in E.LEDGER_COLS})
+    new_p = pd.DataFrame({c: ["x", "y"] for c in E.LEDGER_COLS}).assign(rcept_no=["x", "y"], recorded_at=["z", "z"])
+    out, k = E.append_ledger(led, new_p.assign(code=["CHANGED", "y"]), "2026-12-10 09:00")
+    assert k == 1 and out.loc[0, "code"] == "x"       # 이미 적힌 줄은 고치지 않는다
+    assert out.loc[1, "recorded_at"] == "2026-12-10 09:00"

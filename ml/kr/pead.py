@@ -85,6 +85,42 @@ def dedupe(d: pd.DataFrame, days: int = 30) -> pd.DataFrame:
     return d.loc[sorted(keep)]
 
 
+def fetch_list(start: str, end: str, refresh_from: str | None = None):
+    """공정공시(I002) 목록을 달마다 LIST_DIR/YYYYMM.parquet 로 받는다. 있는 달은 건너뛰되 refresh_from(YYYYMM) 이후 달은 다시 받는다
+    (진행 중인 달은 공시가 계속 늘어난다). 🔴 OpenDartReader 요청에는 시간 제한이 없다 → 120초 알람."""
+    import signal
+
+    from kr import dart
+    LIST_DIR.mkdir(parents=True, exist_ok=True)
+
+    def _alarm(*_):
+        raise TimeoutError("dart list timeout")
+    signal.signal(signal.SIGALRM, _alarm)
+    r = dart.reader()
+    end_ts = pd.Timestamp(end)
+    for m in pd.date_range(pd.Timestamp(start).replace(day=1), end_ts, freq="MS"):
+        f = LIST_DIR / f"{m:%Y%m}.parquet"
+        if f.exists() and not (refresh_from and f"{m:%Y%m}" >= refresh_from):
+            continue
+        e = min(m + pd.offsets.MonthEnd(0), end_ts)
+        for _ in range(3):
+            try:
+                signal.alarm(120)
+                d = r.list(start=f"{m:%Y-%m-%d}", end=f"{e:%Y-%m-%d}", kind="I", kind_detail="I002")
+                signal.alarm(0)
+                break
+            except Exception as ex:
+                signal.alarm(0)
+                print(f"  목록 재시도 {m:%Y-%m} {type(ex).__name__}", flush=True)
+                time.sleep(5)
+        else:
+            print(f"  목록 실패 {m:%Y-%m}", flush=True)
+            continue
+        d = d.astype(str) if len(d) else pd.DataFrame(columns=["corp_code", "stock_code", "report_nm", "rcept_no", "rcept_dt"])
+        d.to_parquet(f)
+        print(f"  목록 {m:%Y-%m} ~{e:%m-%d} · {len(d):,}행", flush=True)
+
+
 # ── 본문 파싱 ───────────────────────────────────────────────────────────
 
 def _num(s) -> float:
@@ -155,10 +191,10 @@ def attach(ev: pd.DataFrame, D: dict) -> pd.DataFrame:
     return ev
 
 
-def fetch(limit: int | None = None):
-    """적격 이벤트 본문을 받아 파싱 결과를 PARSED 에 누적 (재실행 시 이어서)."""
+def fetch(limit: int | None = None, D: dict | None = None):
+    """적격 이벤트 본문을 받아 파싱 결과를 PARSED 에 누적 (재실행 시 이어서). D = 가격 패널(기본 KR-2 표본)."""
     from kr import dart
-    D = A.build()
+    D = A.build() if D is None else D
     ev = attach(dedupe(raw_events()), D)
     ev = ev[ev["eligible"]]
     if PARSED.exists():             # 예전 실행이 기록한 받기 실패(fetch:*)는 지우고 다시 받는다
@@ -277,15 +313,12 @@ def monthly(x: pd.Series) -> pd.Series:
     return x.groupby([x.index.year, x.index.month]).sum()
 
 
-def run() -> str:
-    from research import registry
-    lines = []
+def month_ends(cal: pd.DatetimeIndex) -> np.ndarray:
+    return pd.Series(np.arange(len(cal)), index=cal).groupby([cal.year, cal.month]).max().to_numpy()
 
-    def say(s=""):
-        print(s, flush=True)
-        lines.append(s)
 
-    D = A.build()
+def signal_events(D: dict):
+    """적격·파싱 성공 이벤트에 SUE·EAR·CAR·t_in·t_out 을 붙인다. 반환 (raw, ev, 가격 매칭 수, 적격 수)."""
     cal = D["cal"]
     C, R, Tr = D["C"].to_numpy(), D["R"].to_numpy(), D["T"].to_numpy()
     nd = len(cal)
@@ -308,22 +341,53 @@ def run() -> str:
         car[k] = np.nansum(AR[t0[k] + HOLD[0]:t0[k] + HOLD[1] + 1, j[k]])
     ev["CAR"] = car
     ev["t_in"], ev["t_out"] = t0 + 1, np.minimum(t0 + HOLD[1], nd - 1)
-    # 기준: 직전 월말 적격 EW
+    return raw, ev, n_all, n_el
+
+
+def eligible_ew(D: dict) -> np.ndarray:
+    """기준: 직전 월말 적격 종목 동일가중 일간 수익(비용 없음)."""
+    cal = D["cal"]
+    C, R, Tr = D["C"].to_numpy(), D["R"].to_numpy(), D["T"].to_numpy()
+    nd = len(cal)
     bench = np.zeros(nd)
-    me = pd.Series(np.arange(nd), index=cal).groupby([cal.year, cal.month]).max().to_numpy()
-    for a, b in zip(me[:-1], me[1:]):
+    me = month_ends(cal)
+    ends = list(me) + ([nd - 1] if me[-1] != nd - 1 else [])
+    for a, b in zip(ends[:-1], ends[1:]):
         if a < 300:
             continue
         e = A.eligible_at(D, C, Tr, a)
         with np.errstate(all="ignore"):
             bench[a + 1:b + 1] = np.nanmean(np.nan_to_num(R[a + 1:b + 1][:, e]), axis=1)
-    # 상폐 민감도
-    R_dl = R.copy()
+    return bench
+
+
+def delist_returns(D: dict) -> np.ndarray:
+    """상폐 민감도: 비합병 폐지 종목은 마지막 가격 다음 날 −100%."""
+    R_dl = D["R"].to_numpy().copy()
+    nd = len(D["cal"])
     evl = D["ev"]
     bad = evl["delist_date"].notna() & ~evl["delist_reason"].fillna("").str.contains("|".join(A._MERGER))
     for jj in np.flatnonzero(bad.to_numpy()):
         if D["la"][jj] + 1 < nd:
             R_dl[D["la"][jj] + 1, jj] = -1.0
+    return R_dl
+
+
+def run() -> str:
+    from research import registry
+    lines = []
+
+    def say(s=""):
+        print(s, flush=True)
+        lines.append(s)
+
+    D = A.build()
+    cal = D["cal"]
+    R = D["R"].to_numpy()
+    nd = len(cal)
+    raw, ev, n_all, n_el = signal_events(D)
+    bench = eligible_ew(D)
+    R_dl = delist_returns(D)
 
     say(f"KR-2 한국 중소형주 잠정실적 PEAD — {pd.Timestamp.now():%Y-%m-%d %H:%M}")
     say(f"공시(정정·자회사·월별 제외) {len(raw):,} → 중복 제거·가격 매칭 {n_all:,} → 적격 {n_el:,} → 파싱 성공 {len(ev):,} "

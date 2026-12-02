@@ -116,3 +116,49 @@ def test_krx_login_required(monkeypatch):
               lambda: L.index_constituents("1001", "2024-01-02")):
         with pytest.raises(L.KrxLoginRequired, match="KRX_ID"):
             f()
+
+
+# ── KR-1 anomalies (합성 데이터) ─────────────────────────────────────────────
+
+def test_anomaly_signals_ignore_future():
+    """결정일 t 뒤 행을 바꿔도 t 의 신호 5개가 같다."""
+    from kr import anomalies as A
+    rng = np.random.default_rng(0)
+    n, m, t = 400, 6, 300
+    R = rng.normal(0, 0.02, (n, m))
+    C = 1000 * np.cumprod(1 + R, axis=0)
+    VT = rng.uniform(1e8, 1e9, (n, m))
+    Tr = np.ones((n, m), bool)
+    a = A.signals_at(C, R, VT, Tr, t)
+    C2, R2, VT2 = C.copy(), R.copy(), VT.copy()
+    C2[t + 1:] *= 5
+    R2[t + 1:] = 0.3
+    VT2[t + 1:] = 1.0
+    b = A.signals_at(C2, R2, VT2, Tr, t)
+    for k in A.SIGNALS:
+        np.testing.assert_array_equal(a[k], b[k])
+    np.testing.assert_allclose(a["REV"], -(C[t] / C[t - 21] - 1))
+
+
+def test_anomaly_costs_and_tax():
+    """첫 진입은 매수만(10bp), 전량 교체는 매수 1 + 매도 1 에 매도세. 세율 표 경계."""
+    from kr import anomalies as A
+    assert A.sell_tax("2019-06-02") == 0.0030 and A.sell_tax("2019-06-03") == 0.0025
+    assert A.sell_tax("2025-06-30") == 0.0015 and A.sell_tax("2026-03-02") == 0.0020
+    dates = pd.bdate_range("2024-01-01", periods=10)
+    R = np.zeros((10, 2))
+    out = A.simulate(R, [0, 4], [np.array([1.0, 0.0]), np.array([0.0, 1.0])], 9, dates)
+    assert out[0, 2] == 1.0 and out[0, 3] == 0.0
+    assert out[0, 1] == pytest.approx(-10e-4)
+    assert out[1, 2] == 1.0 and out[1, 3] == 1.0
+    assert out[1, 1] == pytest.approx(-(10e-4 * 2 + 0.0018))
+
+
+def test_anomaly_top_quintile():
+    from kr import anomalies as A
+    sig = np.arange(11, dtype=float)
+    ok = np.ones(11, bool)
+    ok[10] = False                                   # 신호 최대지만 부적격
+    w = A.top_q(sig, ok)
+    assert w.sum() == pytest.approx(1) and w[10] == 0 and set(np.flatnonzero(w)) == {8, 9}
+    assert set(np.flatnonzero(A.top_q(sig, ok, top=False))) == {0, 1}

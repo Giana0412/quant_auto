@@ -1,6 +1,6 @@
 # ml/kr — 한국 시장(KOSPI·KOSDAQ) 데이터 층
 
-한국 소형·중형주 연구의 입력을 만든다. 연구 결과는 [`STUDIES.md`](STUDIES.md) (KR-1: 고전 가격 신호 5개, 통과 0). 계산 규칙은 순수 함수로 두고 네트워크 없이 테스트한다.
+한국 소형·중형주 연구의 입력을 만든다. 연구 결과는 [`STUDIES.md`](STUDIES.md) (KR-1: 고전 가격 신호 5개, 통과 0 · KR-2: 잠정실적 PEAD, EAR 통과). 계산 규칙은 순수 함수로 두고 네트워크 없이 테스트한다.
 
 | 파일 | 내용 |
 |---|---|
@@ -8,7 +8,8 @@
 | `dart.py` | DART 키 읽기 + OpenDartReader 래퍼. 키가 없으면 `DartKeyMissing` 로 발급 방법을 알려 준다 |
 | `coverage.py` | 연도별 커버리지 표 → `COVERAGE.md` |
 | `anomalies.py` | KR-1 연구: 고전 가격 신호 5개, 롱온리 상위 5분위 vs EW, 10bp + 거래세 |
-| `test_kr.py` | 순수 함수 14개 (네트워크·키 없음) |
+| `pead.py` | KR-2 연구: DART 잠정실적 공시 뒤 60세션 drift, SUE·EAR 상위 5분위 롱온리 (`fetch` → `run`) |
+| `test_kr.py` | 순수 함수 17개 (네트워크·키 없음) |
 
 ## 경로·환경
 

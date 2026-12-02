@@ -162,3 +162,61 @@ def test_anomaly_top_quintile():
     w = A.top_q(sig, ok)
     assert w.sum() == pytest.approx(1) and w[10] == 0 and set(np.flatnonzero(w)) == {8, 9}
     assert set(np.flatnonzero(A.top_q(sig, ok, top=False))) == {0, 1}
+
+
+# ── KR-2 pead (합성 데이터) ─────────────────────────────────────────────────
+
+_DOC = """<html><body><table>
+<tr><td colspan=7>※ 동 정보는 잠정치로서 향후 확정치와는 다를 수 있음.</td></tr>
+<tr><td colspan=4>1. 연결실적내용</td><td colspan=3>단위 : 백만원, %</td></tr>
+<tr><td colspan=2>구분</td><td>당기실적</td><td>전기실적</td><td>전기대비증감율(%)</td><td>전년동기실적</td><td>전년동기대비증감율(%)</td></tr>
+<tr><td colspan=2>구분</td><td>24년 1분기</td><td>23년 4분기</td><td>전기대비증감율(%)</td><td>23년 1분기</td><td>전년동기대비증감율(%)</td></tr>
+<tr><td rowspan=2>매출액</td><td>당해실적</td><td>233,601</td><td>231237</td><td>1.02</td><td>203811</td><td>14.62</td></tr>
+<tr><td>누계실적</td><td>233601</td><td>859626</td><td>-</td><td>203811</td><td>14.62</td></tr>
+<tr><td rowspan=2>영업이익</td><td>당해실적</td><td>-1,483</td><td>14775</td><td>10.64</td><td>4445</td><td>적자전환</td></tr>
+<tr><td>누계실적</td><td>16347</td><td>68267</td><td>-</td><td>15997</td><td>2.19</td></tr>
+</table></body></html>"""
+
+
+def test_pead_parse_doc():
+    from kr import pead
+    p = pead.parse_doc(_DOC)
+    assert p["err"] is None and p["unit"] == 1e6
+    assert p["op_cur"] == -1483 and p["op_yoy"] == 4445
+    assert p["sales_cur"] == 233601 and p["sales_yoy"] == 203811
+    assert "24년 1분기" in p["period"]
+    assert pead.parse_doc(_DOC.replace("단위 : 백만원", "단위 : 억원"))["unit"] == 1e8
+    assert pead.parse_doc("<html>단위 : 원<table><tr><td>x</td></tr></table></html>")["err"] == "header"
+
+
+def test_pead_breaks_use_only_past():
+    """경계는 직전 365일 이벤트만: 미래 이벤트 신호를 바꿔도 같고, 표본이 적으면 NaN."""
+    from kr import pead
+    dates = pd.bdate_range("2020-01-01", periods=800)
+    rng = np.random.default_rng(0)
+    day0 = np.sort(rng.integers(0, 800, 600))
+    sig = rng.normal(size=600)
+    b = pead.prior_breaks(day0, sig, dates)
+    k = 400
+    sig2 = sig.copy()
+    sig2[day0 >= day0[k]] = 99.0                      # 같은 날 이후 신호를 망가뜨림
+    b2 = pead.prior_breaks(day0, sig2, dates)
+    np.testing.assert_array_equal(b[:k][day0[:k] < day0[k]], b2[:k][day0[:k] < day0[k]])
+    assert np.isnan(b[0])
+    i = 300
+    w = sig[(dates[day0] >= dates[day0[i]] - pd.Timedelta(days=365)) & (dates[day0] < dates[day0[i]])]
+    assert b[i] == pytest.approx(np.quantile(w, 0.8))
+
+
+def test_pead_calendar_costs():
+    """한 종목 하나를 t_in 종가에 사서 t_out 종가에 판다: 보유일 = t_in+1…t_out, 진입 10bp·청산 10bp+세금."""
+    from kr import pead
+    dates = pd.bdate_range("2024-03-01", periods=10)
+    R = np.full((10, 2), 0.01)
+    picks = pd.DataFrame({"j": [0], "t_in": [2], "t_out": [5]})
+    P = pead.calendar_port(R, picks, 10, dates, np.zeros(10))
+    assert list(P["n"]) == [0, 0, 0, 1, 1, 1, 0, 0, 0, 0]
+    assert P["net"].iloc[3] == pytest.approx(0.01 - 10e-4)
+    assert P["net"].iloc[6] == pytest.approx(-(10e-4 + 0.0018))
+    assert P["ex"].iloc[6] == pytest.approx(-(10e-4 + 0.0018))   # 보유 0인 날에도 청산 비용은 초과에서 빠진다
+    assert P["ex"].iloc[7] == 0.0

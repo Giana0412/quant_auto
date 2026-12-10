@@ -1,0 +1,39 @@
+;; 자동화가 부르는 claude -p 를 macOS Seatbelt 로 가두는 프로필 (lib/claude_sandbox.sh 의 claude_sandboxed 가 씀).
+;; claude 는 뉴스레터·리포트(남이 쓴 글)를 읽는다 → 프롬프트 주입이 --allowedTools 를 넘어도 여기서 한 번 더 막힌다.
+;; 시험: bash .automation/lib/test_claude_sandbox.sh
+(version 1)
+(allow default)
+
+;; 1) 비밀이 있는 곳은 읽기 금지 (DART 키·SEC UA 가 있는 ~/.config/quant_auto 포함)
+(deny file-read*
+  (subpath (string-append (param "HOME") "/.ssh"))
+  (subpath (string-append (param "HOME") "/.aws"))
+  (subpath (string-append (param "HOME") "/.gnupg"))
+  (subpath (string-append (param "HOME") "/.config"))
+  (literal (string-append (param "HOME") "/.netrc"))
+  (literal (string-append (param "HOME") "/.zsh_history"))
+  (literal (string-append (param "HOME") "/.bash_history"))
+  (regex #"/[^/]*\.env(\.[^/]*)?$"))   ; .env · .env.local · .gmail.env · .sheet.env
+
+;; 2) 쓰기는 저장소·claude 자기 상태·봇 전용 캐시만
+(deny file-write*
+  (subpath (param "HOME")))
+(allow file-write*
+  (subpath (param "REPO"))
+  (subpath (string-append (param "HOME") "/.claude"))
+  (regex (string-append "^" (param "HOME") "/\\.claude\\.json"))
+  (subpath (string-append (param "HOME") "/.cache/bot-sandbox")))
+
+;; 3) 저장소 안이라도 '나중에 샌드박스 밖에서 실행되거나 지시로 읽히는 것'은 못 고친다:
+;;    .automation/(스크립트·venv·launchd), git 훅·설정, .claude/, CLAUDE.md·AGENTS.md
+(deny file-write*
+  (subpath (string-append (param "REPO") "/.automation"))
+  (subpath (string-append (param "REPO") "/.git/hooks"))
+  (literal (string-append (param "REPO") "/.git/config"))
+  (subpath (string-append (param "REPO") "/.claude"))
+  (literal (string-append (param "REPO") "/CLAUDE.md"))
+  (literal (string-append (param "REPO") "/AGENTS.md")))
+;; 예외(뒤에 오는 규칙이 이긴다): paper_track.py 의 티어시트 출력, send_slack.sh 의 체인 로그 '[발송]' 줄
+(allow file-write*
+  (subpath (string-append (param "REPO") "/.automation/reports"))
+  (subpath (string-append (param "REPO") "/.automation/logs")))

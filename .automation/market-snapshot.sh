@@ -16,6 +16,7 @@ cd "$VAULT_DIR"
 # 네트워크 대기·재시도 — 깨어난 직후 Wi-Fi 가 안 올라온 상태에서 죽는 것을 막는다.
 # 대기 기록도 일별 로그에 남긴다 (건너뛴 이유가 어딘가엔 있어야 한다).
 source "$VAULT_DIR/.automation/lib/net.sh"
+source "$VAULT_DIR/.automation/lib/claude_sandbox.sh"   # claude -p 를 Seatbelt 로 가둠(lib/claude.sb)
 if ! wait_for_network >> "$LOG_FILE" 2>&1; then
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') 네트워크 없음 — 이번 실행 건너뜀 ===" >> "$LOG_FILE"
   exit 0
@@ -271,7 +272,7 @@ personal/10-market/data/ 외의 다른 파일은 건드리지 않는다. git com
 
 {
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 실행 시작 ==="
-  retry 3 60 "$CLAUDE_BIN" -p "$PROMPT" --allowedTools "Read Write Glob Grep Bash(.automation/.venv/bin/python .automation/market_metrics.py:*) Bash(.automation/.venv/bin/python .automation/news_sentiment.py:*) Bash(.automation/.venv/bin/python .automation/lseg_reports.py:*) Bash(.automation/.venv/bin/python .automation/research_feeds.py:*) Bash(.automation/.venv/bin/python .automation/paper_track.py:*)" 2>&1
+  retry 3 60 claude_sandboxed "$CLAUDE_BIN" -p "$PROMPT" --permission-mode default --disallowedTools "WebFetch WebSearch Agent Task NotebookEdit" --allowedTools "Edit(./personal/**) Bash(.automation/.venv/bin/python .automation/market_metrics.py:*) Bash(.automation/.venv/bin/python .automation/news_sentiment.py:*) Bash(.automation/.venv/bin/python .automation/lseg_reports.py:*) Bash(.automation/.venv/bin/python .automation/research_feeds.py:*) Bash(.automation/.venv/bin/python .automation/paper_track.py:*)" 2>&1
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 실행 종료 ==="
   echo
 } >> "$LOG_FILE"

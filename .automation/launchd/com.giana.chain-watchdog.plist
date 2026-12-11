@@ -26,19 +26,19 @@
 	<key>EnvironmentVariables</key>
 	<dict>
 		<key>PATH</key>
-		<string>/Users/gyuhyeongkim/.local/bin:/Users/gyuhyeongkim/.nvm/versions/node/v20.20.2/bin:/opt/miniconda3/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<string>__HOME__/.local/bin:__HOME__/.nvm/versions/node/v20.20.2/bin:/opt/miniconda3/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
 	</dict>
 	<key>Label</key>
 	<string>com.giana.chain-watchdog</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/bash</string>
-		<string>/Users/gyuhyeongkim/orca/projects/quant_auto/.automation/chain-watchdog.sh</string>
+		<string>__HOME__/orca/projects/quant_auto/.automation/chain-watchdog.sh</string>
 	</array>
 	<key>StandardErrorPath</key>
-	<string>/Users/gyuhyeongkim/orca/projects/quant_auto/.automation/logs/chain-watchdog-launchd.err.log</string>
+	<string>__HOME__/orca/projects/quant_auto/.automation/logs/chain-watchdog-launchd.err.log</string>
 	<key>StandardOutPath</key>
-	<string>/Users/gyuhyeongkim/orca/projects/quant_auto/.automation/logs/chain-watchdog-launchd.out.log</string>
+	<string>__HOME__/orca/projects/quant_auto/.automation/logs/chain-watchdog-launchd.out.log</string>
 	<key>StartCalendarInterval</key>
 	<array>
 		<dict>

@@ -34,8 +34,7 @@ HERE = Path(__file__).resolve().parent
 import os
 DATA = Path(os.environ.get(
     "HEADLINES_DATA",
-    "/Users/gyuhyeongkim/orca/projects/quant_auto"
-    "/personal/10-market/_headlines/headlines.jsonl"))
+    str(Path.home() / "orca/projects/quant_auto/personal/10-market/_headlines/headlines.jsonl")))
 LABELS = ["하락", "무반응", "상승"]       # 0, 1, 2
 
 # 🔴 날짜가 모자라면 성적이 "나쁜" 게 아니라 **측정 자체가 불가능**하다.

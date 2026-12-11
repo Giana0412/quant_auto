@@ -59,7 +59,7 @@ set -uo pipefail   # -e 는 쓰지 않는다 — 한 단계가 실패해도 체�
 # 락을 잡고 exec 하면 trap 이 날아가 락이 영영 안 풀린다.
 if [ -z "${CHAIN_CAFFEINATED:-}" ] && command -v caffeinate >/dev/null 2>&1; then
   export CHAIN_CAFFEINATED=1
-  exec caffeinate -i -s "/Users/gyuhyeongkim/orca/projects/quant_auto/.automation/evening-chain.sh" "$@"
+  exec caffeinate -i -s "$HOME/orca/projects/quant_auto/.automation/evening-chain.sh" "$@"
 fi
 
 VAULT_DIR="${VAULT_DIR:-$HOME/orca/projects/quant_auto}"

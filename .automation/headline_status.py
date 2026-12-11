@@ -34,8 +34,7 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 
-DATA = Path("/Users/gyuhyeongkim/orca/projects/quant_auto"
-            "/personal/10-market/_headlines/headlines.jsonl")
+DATA = Path.home() / "orca/projects/quant_auto/personal/10-market/_headlines/headlines.jsonl"
 MIN_DATES = 20          # ml/headline-sentiment/data.py 의 MIN_DATES 와 같은 값
 # 🔴 data.py 의 MIN_ROWS_PER_DATE 와 **같은 값이어야 한다.** 갈라지면 텔레그램의
 # "학습까지 D-N" 과 train.py 가 실제로 요구하는 날짜 수가 어긋나고, 사람은

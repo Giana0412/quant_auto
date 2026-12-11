@@ -83,6 +83,15 @@ def _fdr(code: str, start, end) -> pd.DataFrame:
     return d
 
 
+MAX_PRICE_FAIL = 0.05   # 가격 받기 실패가 이 비율을 넘으면 update 를 실패로 끝낸다
+
+
+def too_many_failures(n_fail: int, n: int, limit: float = MAX_PRICE_FAIL) -> bool:
+    """가격 실패가 많으면 True. 실패를 종목마다 넘기다 보니 네트워크가 끊겨 거의 다 실패해도
+    낡은 캐시로 끝까지 가서 '성공'으로 끝날 수 있었다(2026-12-11 리뷰). 평소 실패는 0건이다."""
+    return n > 0 and n_fail / n > limit
+
+
 def update_prices(codes, today: str):
     PRICES.mkdir(parents=True, exist_ok=True)
     t0, n_full, n_fail = time.time(), 0, 0
@@ -108,6 +117,8 @@ def update_prices(codes, today: str):
         if k % 500 == 0:
             print(f"  가격 {k}/{len(codes)} · {time.time() - t0:.0f}초", flush=True)
     print(f"  가격 끝 · 전체 다시 받음(수정주가 변경) {n_full} · 실패 {n_fail}", flush=True)
+    if too_many_failures(n_fail, len(codes)):
+        raise SystemExit(f"가격 실패 {n_fail}/{len(codes)} — {MAX_PRICE_FAIL:.0%} 초과, 장부를 쓰지 않고 끝낸다(다음 날 다시)")
 
 
 def _load_live(code: str):

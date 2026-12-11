@@ -52,7 +52,7 @@ RUNS = HERE / "runs"
 ET = ZoneInfo("America/New_York")
 START = "2013-06-01"
 HORIZONS = (5, 20, 60)
-HEADLINES = Path("/Users/gyuhyeongkim/orca/projects/quant_auto/personal/10-market/_headlines/headlines.jsonl")
+HEADLINES = Path.home() / "orca/projects/quant_auto/personal/10-market/_headlines/headlines.jsonl"
 
 
 # ── 데이터 ────────────────────────────────────────────────────────────────

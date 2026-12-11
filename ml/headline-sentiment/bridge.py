@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path("/Users/gyuhyeongkim/orca/projects/quant_auto")
+ROOT = (Path.home() / "orca/projects/quant_auto")
 PY = ROOT / ".automation" / ".venv" / "bin" / "python"
 
 

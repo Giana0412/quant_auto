@@ -15,7 +15,7 @@
 
 set -uo pipefail
 
-VAULT_DIR="/Users/gyuhyeongkim/orca/projects/quant_auto"
+VAULT_DIR="$HOME/orca/projects/quant_auto"
 SCRIPT="$VAULT_DIR/ml/headline-sentiment/collect.py"
 PY="$VAULT_DIR/.automation/.venv/bin/python"
 LOG_DIR="$VAULT_DIR/.automation/logs"

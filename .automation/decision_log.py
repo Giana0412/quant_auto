@@ -28,7 +28,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-ROOT = Path("/Users/gyuhyeongkim/orca/projects/quant_auto")
+ROOT = (Path.home() / "orca/projects/quant_auto")
 DATA = ROOT / "personal/10-market/_decisions/decisions.jsonl"
 
 OPEN = {"open", "active"}

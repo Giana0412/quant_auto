@@ -53,8 +53,7 @@ HERE = Path(__file__).resolve().parent
 import os
 DATA = Path(os.environ.get(
     "HEADLINES_DATA",
-    "/Users/gyuhyeongkim/orca/projects/quant_auto"
-    "/personal/10-market/_headlines/headlines.jsonl"))
+    str(Path.home() / "orca/projects/quant_auto/personal/10-market/_headlines/headlines.jsonl")))
 BENCH = "ACWI"
 DEFAULT_HORIZON = 3        # 거래일. 1일은 잡음이 너무 크고 5일은 뉴스와 무관해진다
 

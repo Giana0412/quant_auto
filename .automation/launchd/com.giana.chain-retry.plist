@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 네트워크가 없어 못 돈 날의 아침 체인 재시도 (evening-chain.sh §재시도).
+     30분마다 깨지만 .net-retry-<날짜> 표시가 없으면 아무것도 안 하고 끝난다. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>com.giana.chain-retry</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>/Users/gyuhyeongkim/orca/projects/quant_auto/.automation/evening-chain.sh</string>
+		<string>--retry</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key><string>/Users/gyuhyeongkim/.local/bin:/Users/gyuhyeongkim/.nvm/versions/node/v20.20.2/bin:/opt/miniconda3/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>StartInterval</key><integer>1800</integer>
+	<key>StandardOutPath</key><string>/Users/gyuhyeongkim/orca/projects/quant_auto/.automation/logs/chain-retry-launchd.out.log</string>
+	<key>StandardErrorPath</key><string>/Users/gyuhyeongkim/orca/projects/quant_auto/.automation/logs/chain-retry-launchd.err.log</string>
+</dict>
+</plist>

@@ -23,7 +23,9 @@ NET_PROBE_URL="${NET_PROBE_URL:-https://api.anthropic.com/v1/messages}"
 #   API 에 닿을 때까지 기다린다. 닿으면 0, 시간 초과면 1.
 #   HTTP 상태코드는 보지 않는다 — 405 여도 "연결은 됐다"는 뜻이므로 충분하다.
 wait_for_network() {
-    local max="${1:-600}" gap="${2:-15}" waited=0
+    # 기본 600초. 체인 안에서는 체인이 시작 전에 한 번 확인했으므로 NET_WAIT_MAX(60)로 짧게 —
+    # 단계마다 600초씩 기다리다 상한에 걸려 35분을 허비한 적이 있다(2026-12-11).
+    local max="${1:-${NET_WAIT_MAX:-600}}" gap="${2:-15}" waited=0
 
     if curl -s --max-time 5 -o /dev/null "$NET_PROBE_URL" 2>/dev/null; then
         return 0

@@ -139,6 +139,12 @@ sudo pmset repeat wakeorpoweron MTWRFSU 05:55:00   # 체인 5분 전 기상
 | 파일 | `.sheet.env` | `push_briefing.py` — 대시보드 시트 |
 | 파일 | `.anthropic.env` (선택) | `TA_BACKEND=anthropic` 으로 agent-review 를 API 키로 돌릴 때만 |
 
+**claude -p 샌드박스** — 뉴스레터·리포트(남이 쓴 글)를 읽는 `claude -p` 네 곳(archive-newsletters·market-snapshot·
+daily-conclusion·weekly-newsletter-report)은 `lib/claude_sandbox.sh` 의 `claude_sandboxed` 로 macOS Seatbelt(`lib/claude.sb`) 안에서 돈다.
+`~/.ssh`·`~/.config`(DART 키)·`*.env`(위 env 파일) 읽기와, 저장소 밖·`.automation/`(코드·venv·launchd) 쓰기를 운영체제가 막는다
+(예외: `.automation/reports`·`.automation/logs`). 쓰기 도구는 `Edit(./personal/**)` 만, 권한 모드는 `default`.
+시험: `bash .automation/lib/test_claude_sandbox.sh [--llm]`. 문제가 생기면 `CLAUDE_SANDBOX=0` 으로 끈다.
+
 키체인에 넣을 때 `!` 프롬프트에서 `-w` 로 비밀번호를 물으면 **빈 값이 저장된다**.
 토큰을 복사한 뒤 `-w "$(pbpaste)"` 로 넣는다.
 

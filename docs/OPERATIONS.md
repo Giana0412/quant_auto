@@ -24,6 +24,7 @@ launchd 잡 `evening-chain`(이름은 옛날 그대로지만 아침 체인이다
 
 | 시각 | 잡 | 하는 일 |
 |---|---|---|
+| 30분마다 | `chain-retry` | 아침 체인이 **네트워크가 없어 시작을 못 한 날**만(`.automation/logs/.net-retry-<날짜>` 표시) 20시까지 다시 돌린다. 표시가 없으면 바로 끝 |
 | 매일 14:00 | `chain-watchdog` | 오늘 체인이 완주했나 확인. 문제면 🚨 Slack + **Jira 인시던트**, 정상이면 열린 인시던트를 닫는다 |
 | 월·화 06:30 | `strategy-backtest-weekly` | 로테이션 규칙 백테스트 캐시 갱신 |
 | 월 09:00 | `newsletter-weekly-report` | 주간 뉴스레터 리포트 |

@@ -70,6 +70,28 @@ LOCK="$LOG_DIR/.evening-chain.lock"
 mkdir -p "$LOG_DIR"
 cd "$VAULT_DIR"
 
+# ── 네트워크가 없어 못 돈 날의 재시도 ──────────────────────────────────────
+# 🔴 2026-12-11: 06:00 에 자고 있다가 12:08 에 깼는데 네트워크가 없었다. 단계마다
+# 600초씩 네트워크를 기다리다 상한에 걸려 35분 만에 전 단계가 끝났고(archive-newsletters 는
+# 건너뛰고도 ✅), 그 뒤 네트워크가 돌아왔어도 그날은 다시 돌 기회가 없었다.
+# 그래서 시작 전에 네트워크를 **한 번** 보고, 없으면 단계를 돌리지 않고 표시(.net-retry-날짜)만
+# 남긴다. com.giana.chain-retry 가 30분마다 `--retry` 로 불러, 표시가 있을 때만 다시 돈다.
+# 표시 파일에 날짜가 박혀 있어 다음 날엔 저절로 무효다. RETRY_UNTIL(현지 시각, 기본 20시)이
+# 지나면 그날은 포기한다 — 저녁에 나가는 아침 브리핑은 의미가 없다. RETRY_FROM(기본 6시) 전에는 안 돈다.
+# 이 검사는 timeout·건너뛰기 검사보다 **앞에** 둔다 — 30분마다 깨는 잡이 그 줄들을 하루 48번 쓰지 않게.
+RETRY_MODE=0; [ "${1:-}" = "--retry" ] && RETRY_MODE=1
+RETRY_MARK="$LOG_DIR/.net-retry-$(TZ=Asia/Seoul date +%y%m%d)"
+if [ "$RETRY_MODE" = 1 ]; then
+  [ -f "$RETRY_MARK" ] || exit 0          # 오늘 네트워크로 못 돈 적이 없다 — 조용히 끝
+  # 새벽엔 다시 돌지 않는다(표시는 남김) — 23시 넘어 깨서 다음 날짜 표시가 생겼을 때 한밤에 브리핑이 나가는 것을 막는다.
+  [ "$((10#$(date +%H)))" -lt "${RETRY_FROM:-6}" ] && exit 0
+  if [ "$((10#$(date +%H)))" -ge "${RETRY_UNTIL:-20}" ]; then
+    rm -f "$RETRY_MARK"
+    echo "=== $(date '+%Y-%m-%d %H:%M:%S') [저녁체인] ⏸ 재시도 마감(${RETRY_UNTIL:-20}시) — 오늘은 포기 ===" >> "$LOG_FILE"
+    exit 0
+  fi
+fi
+
 # timeout 은 macOS 기본 명령이 아니다 (homebrew coreutils). 없으면 단계 상한이
 # 통째로 사라지므로 조용히 넘어가지 않고 여기서 멈춘다 — 상한 없는 실행이
 # 정확히 이번 사고의 원인이었다.
@@ -118,9 +140,26 @@ CHAIN_LOG="$LOG_DIR/20${CHAIN_DATE}.log"
 # 공통점은 "재시도가 없었다"는 것이라, 저녁에 한 번 더 도는 백업 실행을 붙였다.
 # 이 검사가 그 두 번째 실행이 중복 발송하지 않게 막아준다.
 if grep -q '발송 성공 → 그룹' "$CHAIN_LOG" 2>/dev/null; then
+  rm -f "$RETRY_MARK"
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [저녁체인] 오늘 이미 그룹 발송 완료 — 건너뜀 ===" >> "$LOG_FILE"
   exit 0
 fi
+
+# 네트워크를 체인 시작 전에 한 번만 본다(위 §재시도). 없으면 '시작'·'종료' 줄을 쓰지 않는다 —
+# 감시견은 '종료' 줄로 완주를 판정하므로, 재시도가 끝내 실패하면 "안 돌았다"로 제대로 알리고,
+# 재시도가 성공하면 그날 로그에 🔴 가 남지 않아 오탐이 없다(대기 출력도 버린다).
+source "$VAULT_DIR/.automation/lib/net.sh"
+# 대기 출력은 버린다: net.sh 의 "🔴 네트워크가 …" 줄이 일별 로그에 남으면, 재시도가 성공한 날에도
+# health-check 가 로그의 🔴 를 세어 거짓 경보를 낸다. 대신 아래 ⏸ 한 줄만 남긴다.
+if ! wait_for_network "$([ "$RETRY_MODE" = 1 ] && echo "${CHAIN_NET_WAIT:-60}" || echo "${CHAIN_NET_WAIT:-600}")" >/dev/null 2>&1; then
+  touch "$RETRY_MARK"
+  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [저녁체인] ⏸ 네트워크 없음 — 시작 안 함 (chain-retry 가 30분마다 다시 본다, ${RETRY_UNTIL:-20}시까지) ===" >> "$LOG_FILE"
+  exit 0
+fi
+[ "$RETRY_MODE" = 1 ] && echo "=== $(date '+%Y-%m-%d %H:%M:%S') [저녁체인] 🔁 네트워크 복구 — 재시도 실행 ===" >> "$LOG_FILE"
+rm -f "$RETRY_MARK"
+# 단계 안의 네트워크 대기는 짧게: 방금 확인했으니 단계 중에 끊기면 오래 기다릴 이유가 없다.
+export NET_WAIT_MAX=45   # event-alerts 상한 90초 안에 exit 75 로 끝나게(probe 5초 × 대기 15초 간격)
 
 CHAIN_T0=$(date +%s)
 {
@@ -207,6 +246,7 @@ step_artifact() {
   esac
 }
 
+NET_FAILED=0
 for entry in "${STEPS[@]}"; do
   step="${entry%%:*}"; limit="${entry##*:}"
   start=$(date '+%H:%M:%S'); t0=$(date +%s)
@@ -216,12 +256,14 @@ for entry in "${STEPS[@]}"; do
   # -k 60 이면 TERM 후 60초 안에 안 죽을 때 KILL 로 확실히 끊는다.
   timeout -k 60 "$limit" bash "$VAULT_DIR/.automation/${step}.sh" >/dev/null 2>&1
   rc=$?
+  [ "$rc" -eq 75 ] && NET_FAILED=1
   # 🔴 소요시간은 **직접 잰다.** timeout 에 맡길 수 없다 — 절전 중에 그 타이머가
   # 멈추기 때문에 상한이 아무 일도 하지 않는다 (맨 위 정정 주석).
   took=$(( $(date +%s) - t0 ))
   case $rc in
     0)   msg="✅" ;;
     124) msg="🔴 ${limit}초 초과로 중단" ;;
+    75)  msg="🔴 네트워크 없음 — 건너뜀" ;;   # 단계가 wait_for_network 실패로 낸 EX_TEMPFAIL
     *)   msg="🔴 종료코드 $rc" ;;
   esac
   if [ "$rc" -eq 0 ]; then
@@ -249,5 +291,11 @@ for entry in "${STEPS[@]}"; do
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [저녁체인] ${step} ${msg} (${took}초, ${start} 시작) ===" >> "$LOG_FILE"
 done
 
+# 시작할 땐 붙었는데 단계 중에 끊겨 발송까지 못 갔으면 다시 표시를 남겨 재시도에 맡긴다.
+# 발송이 이미 됐으면 위의 '발송 성공' 검사가 다음 실행을 막으므로 중복 발송은 없다.
+if [ "$NET_FAILED" = 1 ] && ! grep -q '발송 성공 → 그룹' "$CHAIN_LOG" 2>/dev/null; then
+  touch "$RETRY_MARK"
+  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [저녁체인] ⏸ 단계 중 네트워크 끊김 — 재시도 표시 남김 ===" >> "$LOG_FILE"
+fi
 echo "=== $(date '+%Y-%m-%d %H:%M:%S') [저녁체인] 종료 ($(( ($(date +%s) - CHAIN_T0) / 60 ))분) ===" >> "$LOG_FILE"
 echo >> "$LOG_FILE"

@@ -33,7 +33,7 @@ cd "$VAULT_DIR"
 source "$VAULT_DIR/.automation/lib/net.sh"
 if ! wait_for_network >> "$LOG_FILE" 2>&1; then
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [건강검진] 네트워크 없음 — 건너뜀 ===" >> "$LOG_FILE"
-  exit 0
+  exit 75   # EX_TEMPFAIL — 체인이 ✅ 가 아니라 🔴 네트워크 없음으로 적는다(evening-chain.sh)
 fi
 
 # 인자로 YYMMDD 를 주면 그날을 점검한다 (테스트·소급 확인용). 없으면 오늘.

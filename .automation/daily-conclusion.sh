@@ -19,7 +19,7 @@ source "$VAULT_DIR/.automation/lib/net.sh"
 source "$VAULT_DIR/.automation/lib/claude_sandbox.sh"   # claude -p 를 Seatbelt 로 가둠(lib/claude.sb)
 if ! wait_for_network >> "$LOG_FILE" 2>&1; then
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') 네트워크 없음 — 이번 실행 건너뜀 ===" >> "$LOG_FILE"
-  exit 0
+  exit 75   # EX_TEMPFAIL — 체인이 ✅ 가 아니라 🔴 네트워크 없음으로 적는다(evening-chain.sh)
 fi
 
 

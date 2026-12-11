@@ -17,7 +17,7 @@ cd "$VAULT_DIR"
 source "$VAULT_DIR/.automation/lib/net.sh"
 if ! wait_for_network >> "$LOG_FILE" 2>&1; then
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [이벤트알림] 네트워크 없음 — 건너뜀 ===" >> "$LOG_FILE"
-  exit 0
+  exit 75   # EX_TEMPFAIL — 체인이 ✅ 가 아니라 🔴 네트워크 없음으로 적는다(evening-chain.sh)
 fi
 
 # 월요일엔 관제 사이트에서 지표 일정을 다시 긁고 .ics 를 새로 만든다.

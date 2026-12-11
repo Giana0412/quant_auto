@@ -7,8 +7,9 @@
 # 결과가 하루 단위로 바뀌지 않는다. market_metrics.py 가 이 캐시를 읽어 매일
 # 아침 브리핑에 한 줄로 인용한다 ([백테스트] 절, age_days 로 오래된 캐시는 버림).
 #
-# launchd가 매주 월요일 06:30 KST에 호출한다 (com.giana.strategy-backtest-weekly.plist,
-# 템플릿만 저장소에 있고 설치는 손으로 한다 — .automation/launchd/ 참고).
+# launchd가 **매일** 06:30 에 부르고, 캐시가 이번 주(KST ISO 주)에 이미 갱신됐으면 바로 끝난다
+# (com.giana.strategy-backtest-weekly.plist, 템플릿만 저장소에 있고 설치는 손으로 한다 — .automation/launchd/ 참고).
+# 예전엔 월·화 06:30 두 번이었는데, 둘 다 자고 있으면 그 주를 놓쳤다(2026-12-11 KR-4·주간 리포트에서 같은 구멍 발견).
 
 set -euo pipefail
 
@@ -18,6 +19,14 @@ LOG_FILE="$LOG_DIR/$(date +%Y%m%d).log"
 
 mkdir -p "$LOG_DIR"
 cd "$VAULT_DIR"
+
+# 이번 주에 이미 갱신했으면 끝. 표시 파일을 따로 두지 않고 캐시의 수정 시각을 본다 —
+# strategy_backtest.py 는 성공했을 때만 캐시를 쓰므로 그 자체가 '마지막 성공' 표시다(감시견 ③도 같은 파일을 본다).
+CACHE="personal/10-market/_backtest/latest.json"
+if [ -f "$CACHE" ] \
+   && [ "$(TZ=Asia/Seoul date -r "$(stat -f %m "$CACHE")" +%G-W%V)" = "$(TZ=Asia/Seoul date +%G-W%V)" ]; then
+  exit 0
+fi
 
 # 네트워크 대기·재시도 — 깨어난 직후 Wi-Fi 가 안 올라온 상태에서 죽는 것을 막는다.
 source "$VAULT_DIR/.automation/lib/net.sh"

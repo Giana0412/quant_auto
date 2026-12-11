@@ -274,3 +274,12 @@ def test_ear_live_merge_prices_and_ledger():
     out, k = E.append_ledger(led, new_p.assign(code=["CHANGED", "y"]), "2026-12-10 09:00")
     assert k == 1 and out.loc[0, "code"] == "x"       # 이미 적힌 줄은 고치지 않는다
     assert out.loc[1, "recorded_at"] == "2026-12-10 09:00"
+
+
+def test_ear_live_too_many_price_failures():
+    from kr.ear_live import too_many_failures
+    assert not too_many_failures(0, 2667)
+    assert not too_many_failures(100, 2667)      # 3.7%
+    assert too_many_failures(200, 2667)          # 7.5%
+    assert too_many_failures(2667, 2667)         # 네트워크 끊김
+    assert not too_many_failures(0, 0)

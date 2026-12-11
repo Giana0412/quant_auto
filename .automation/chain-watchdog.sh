@@ -191,6 +191,48 @@ elif [ "$ROWS_LAST" -lt 50 ] 2>/dev/null && [ "$DAYS_STALE" -le 2 ] 2>/dev/null;
 fi
 fi   # HEADLINE_COLLECT
 
+# ③ 주간 잡과 뉴스레터 수집. 체인 밖에서 따로 도는 것들이라 체인 완주로는 안 보인다.
+# 🔴 2026-12-11 발견: 월 09:00 한 번만 걸린 잡은 그 시각에 로그인·전원이 없으면 그 주를
+# 통째로 건너뛴다 — KR-4 EAR update 는 등록 뒤 한 번도 안 돌았고(runs 0), 주간 뉴스레터
+# 리포트는 12-07 분이 없다. 또 뉴스레터 수집은 10-22 ~ 11월 말 Gmail 자격증명 파일이 없어
+# 한 달 넘게 0건이었는데 체인은 archive-newsletters 를 ✅ 로 적었다(수집 실패여도 다이제스트로 넘어감).
+# 그래서 '마지막 성공 표시'의 나이만 본다. 표시는 각 잡이 성공했을 때 스스로 남긴다.
+age_days() {   # 파일 → 마지막 수정 뒤 지난 날수. 없으면 999
+  [ -n "$1" ] && [ -e "$1" ] || { echo 999; return; }
+  echo $(( ( $(date +%s) - $(stat -f %m "$1") ) / 86400 ))
+}
+check_age() {  # 이름 파일 최대일수 손으로돌리기 [덧붙임]
+  local a; a=$(age_days "$2")
+  if [ "$a" -gt "$3" ] 2>/dev/null; then
+    [ "$a" = 999 ] && a="기록 없음" || a="${a}일 전"
+    PROBLEMS+=("${1}: 마지막 성공 ${a} (기준 ${3}일) — \`${4}\`${5:+ · $5}")
+  fi
+}
+# 뉴스레터는 파일 수정 시각이 아니라 **파일명 날짜(YYMMDD-)** 로 본다 — 편집·체크아웃이 옛 파일의
+# 수정 시각을 새로 바꾸면 수집이 멈춰도 '1일 전'으로 보인다. 가장 새 날짜로 표시 파일을 흉내 낸다.
+newsletter_age_file() {
+  local d f
+  d=$(ls "$VAULT_DIR"/personal/09-newsletters/{newneek,uppity,bloomberg}/ 2>/dev/null \
+      | sed -n 's/^\([0-9]\{6\}\)-.*/\1/p' | sort | tail -1)
+  [ -n "$d" ] || return 0
+  f=$(mktemp -t nlage) && touch -t "20${d}0000" "$f" && echo "$f"
+}
+# 날짜를 지정한 소급 점검(chain-watchdog.sh 261023)에는 '지금' 기준인 이 검사를 섞지 않는다.
+if [ -z "$TARGET" ]; then
+CHAIN_PROBLEMS=${#PROBLEMS[@]}   # ①② 에서 나온 수 — 맺음말 '체인 손으로 돌리기'는 이때만
+check_age "주간 전략 백테스트" "$VAULT_DIR/personal/10-market/_backtest/latest.json" 8 \
+  "bash .automation/strategy-backtest-weekly.sh"
+check_age "주간 뉴스레터 리포트" "$LOG_DIR/.weekly-report-ok" 8 \
+  "bash .automation/weekly-newsletter-report.sh"
+# KR-4 는 개발 클론에서 돈다(docs/OPERATIONS.md). 표시는 ~/.config/quant_auto/ear_live_weekly.sh 가 남긴다.
+check_age "KR-4 EAR 전진 추적" "${EAR_STAMP:-$HOME/orca/quant_auto/ml/kr/runs/.ear_live_ok}" 8 \
+  "zsh ~/.config/quant_auto/ear_live_weekly.sh"
+# 뉴스레터는 평일마다 온다. 연휴를 넉넉히 봐 4일.
+NL_AGE=$(newsletter_age_file)
+check_age "뉴스레터 수집" "$NL_AGE" 4 "bash .automation/archive-newsletters.sh" "Gmail 자격증명(.automation/.gmail.env) 확인"
+[ -n "$NL_AGE" ] && rm -f "$NL_AGE"
+fi   # TARGET
+
 # ── 발송 ──────────────────────────────────────────────────────────────────
 # 🔴 2026-11-28 (KAN-19). 감시견은 대개 절전에서 막 깨어난 순간에 돈다
 # (14:00 에 자고 있었으면 깰 때 뒤늦게 뜬다). 그때는 네트워크가 아직 안 붙어
@@ -234,7 +276,7 @@ trap 'rm -f "$MSG_FILE"' EXIT INT TERM
     printf '\n헤드라인 마지막 %s (%s건) · 라벨날짜 %s일' "$LAST_DATE" "$ROWS_LAST" "$DATES_LABELED"
     [ "$READY" -eq 1 ] && printf ' · 학습 가능\n' || printf ' · 학습까지 D-%s\n' "$NEED"
   fi
-  printf '\n손으로 돌리기: `bash .automation/evening-chain.sh`\n'
+  [ "${CHAIN_PROBLEMS:-1}" -gt 0 ] && printf '\n손으로 돌리기: `bash .automation/evening-chain.sh`\n'
 } > "$MSG_FILE"
 
 if [ "$DRY" -eq 1 ]; then

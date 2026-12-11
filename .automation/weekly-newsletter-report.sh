@@ -1,7 +1,7 @@
 #!/bin/bash
 # 지난 7일간 아카이브된 뉴스레터(personal/09-newsletters/)를 종합해
 # 한국어 주간 리포트를 만드는 headless Claude 실행 스크립트.
-# launchd가 매주 월요일 아침에 호출한다 (com.giana.newsletter-weekly-report.plist).
+# launchd가 매일 09:00 에 부르고, 이번 주에 이미 끝냈으면 바로 끝난다 (com.giana.newsletter-weekly-report.plist).
 #
 # archive-newsletters.sh(원본 아카이브 + 일일 다이제스트)와 독립적으로 실행되며,
 # 그 산출물(원본 + 일일 다이제스트)을 입력으로만 읽는다.
@@ -16,6 +16,15 @@ LOG_FILE="$LOG_DIR/$(date +%Y%m%d).log"
 mkdir -p "$LOG_DIR"
 cd "$VAULT_DIR"
 
+# 이번 주(KST 월~일)에 이미 끝냈으면 건너뛴다. launchd 는 **매일** 09:00 에 부른다 —
+# 월요일 한 번만 걸어 두면 그 시각에 로그인·전원이 없을 때 한 주를 통째로 놓친다(2026-12-07).
+# 표시(.weekly-report-ok)는 끝까지 돈 날 남기고, 감시견이 그 나이를 본다(§chain-watchdog.sh ③).
+OK_MARK="$LOG_DIR/.weekly-report-ok"
+WEEK_NOW=$(TZ=Asia/Seoul date +%G-W%V)
+if [ -f "$OK_MARK" ] && [ "$(cat "$OK_MARK")" = "$WEEK_NOW" ]; then
+  exit 0
+fi
+
 # 네트워크 대기·재시도 — 깨어난 직후 Wi-Fi 가 안 올라온 상태에서 죽는 것을 막는다.
 # 대기 기록도 일별 로그에 남긴다 (건너뛴 이유가 어딘가엔 있어야 한다).
 source "$VAULT_DIR/.automation/lib/net.sh"
@@ -27,10 +36,12 @@ fi
 
 
 TODAY_KST=$(TZ=Asia/Seoul date +%y%m%d)
-WEEK_START_KST=$(TZ=Asia/Seoul date -v-7d +%Y-%m-%d 2>/dev/null || TZ=Asia/Seoul date -d '7 days ago' +%Y-%m-%d)
-TODAY_ISO_KST=$(TZ=Asia/Seoul date +%Y-%m-%d)
+# 범위는 **지난 주 월~일(KST)** 로 고정한다. 매일 부르다 보니 늦게 돈 주에 "오늘부터 7일 전"을 쓰면
+# 앞 리포트와 겹치거나 사이가 빈다. (-v-mon: 오늘이 월요일이면 오늘, 아니면 이번 주 월요일)
+WEEK_START_KST=$(TZ=Asia/Seoul date -v-mon -v-7d +%Y-%m-%d)
+TODAY_ISO_KST=$(TZ=Asia/Seoul date -v-mon -v-1d +%Y-%m-%d)   # 지난 주 일요일(프롬프트의 끝 날짜)
 
-PROMPT="지난 7일 범위: ${WEEK_START_KST} ~ ${TODAY_ISO_KST} (KST)
+PROMPT="지난 주 범위: ${WEEK_START_KST} ~ ${TODAY_ISO_KST} (KST, 월~일)
 
 작업:
 1. personal/09-newsletters/{newneek,uppity,bloomberg}/ 의 파일들을 Glob으로 나열하고, 파일명 앞 6자리(YYMMDD)를 날짜로 해석해서 위 7일 범위 안에 있는 것만 골라 읽는다.
@@ -67,3 +78,14 @@ personal/09-newsletters/_weekly/ 외의 다른 파일은 건드리지 않는다.
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [뉴스레터 주간리포트] 실행 종료 ==="
   echo
 } >> "$LOG_FILE"
+
+# 리포트 파일이 생겼거나, 뉴스레터가 없어 생략했다고 적었을 때만 '이번 주 몫은 했다'.
+# claude 는 파일 쓰기가 막혀도·턴 한도에서 멈춰도 0 으로 끝날 수 있다 — 종료코드만 믿으면 표시만 남는다.
+# (생략한 주는 뉴스레터 수집 점검이 따로 잡는다 §chain-watchdog.sh ③)
+if [ -s "personal/09-newsletters/_weekly/${TODAY_KST}-주간리포트.md" ] \
+   || awk '/\[뉴스레터 주간리포트\] 실행 시작/{b=""} {b=b $0 "\n"} END{printf "%s", b}' "$LOG_FILE" | grep -q '리포트 생략'; then
+  echo "$WEEK_NOW" > "$OK_MARK"
+else
+  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [뉴스레터 주간리포트] 🔴 리포트 파일도 '생략' 표시도 없음 — 내일 다시 ===" >> "$LOG_FILE"
+  exit 1
+fi

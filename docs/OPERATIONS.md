@@ -25,10 +25,10 @@ launchd 잡 `evening-chain`(이름은 옛날 그대로지만 아침 체인이다
 | 시각 | 잡 | 하는 일 |
 |---|---|---|
 | 30분마다 | `chain-retry` | 아침 체인이 **네트워크가 없어 시작을 못 한 날**만(`.automation/logs/.net-retry-<날짜>` 표시) 20시까지 다시 돌린다. 표시가 없으면 바로 끝 |
-| 매일 14:00 | `chain-watchdog` | 오늘 체인이 완주했나 확인. 문제면 🚨 Slack + **Jira 인시던트**, 정상이면 열린 인시던트를 닫는다 |
+| 매일 14:00 | `chain-watchdog` | 오늘 체인이 완주했나 확인. 주간 잡(백테스트·주간 리포트·KR-4)이 8일, 뉴스레터 수집이 4일 넘게 성공 못 했어도 알림. 문제면 🚨 Slack + **Jira 인시던트**, 정상이면 열린 인시던트를 닫는다 |
 | 월·화 06:30 | `strategy-backtest-weekly` | 로테이션 규칙 백테스트 캐시 갱신 |
-| 월 09:00 | `newsletter-weekly-report` | 주간 뉴스레터 리포트 |
-| 월 09:00 | `com.quant_auto.ear_live` | KR-4 EAR 전진 추적 `update` — **개발 클론**에서 돈다(`~/.config/quant_auto/ear_live_weekly.sh`, 기록 `ml/kr/runs/ear_live_cron.log`) |
+| 매일 09:00 (주 1회만 실행) | `newsletter-weekly-report` | 주간 뉴스레터 리포트. 이번 주(KST)에 끝냈으면 바로 끝(`.automation/logs/.weekly-report-ok`) |
+| 매일 09:00 (주 1회만 실행) | `com.quant_auto.ear_live` | KR-4 EAR 전진 추적 `update` — **개발 클론**에서 돈다(`~/.config/quant_auto/ear_live_weekly.sh`, 기록 `ml/kr/runs/ear_live_cron.log`) |
 
 plist 는 `~/Library/LaunchAgents/com.giana.*.plist`. 저장소에는 템플릿만 있고(`.automation/launchd/`),
 설치는 손으로 `cp` + `launchctl load` 한다. 잡을 따로 두지 않고 체인 하나로 묶은 이유는

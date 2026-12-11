@@ -24,8 +24,6 @@
 		<integer>9</integer>
 		<key>Minute</key>
 		<integer>0</integer>
-		<key>Weekday</key>
-		<integer>1</integer>
 	</dict>
 </dict>
 </plist>

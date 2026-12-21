@@ -284,6 +284,10 @@ def post_edit(data: dict) -> None:
 
 
 def main() -> None:
+    # 운영 클론에서 시작된 세션 = 아침 체인의 `claude -p`(브리핑·다이제스트를 personal/ 에 쓴다).
+    # 이 훅은 개발 세션용이다 — 거기서는 아무것도 하지 않는다. 체인 쪽 제한은 Seatbelt 샌드박스가 맡는다.
+    if PROD.exists() and _inside(ROOT, PROD):
+        return
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
         data = json.load(sys.stdin)

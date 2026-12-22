@@ -72,9 +72,28 @@ def merge_prices(old: pd.DataFrame | None, new: pd.DataFrame, tol: float = TOL) 
     return pd.concat([old[old.index < new.index[0]], new]).sort_index()
 
 
+FDR_TIMEOUT = 60   # 초. 종목 하나 받기는 평소 1초 안팎
+
+
+def time_limited(fn, sec: int = FDR_TIMEOUT):
+    """fn() 을 sec 초 안에 끝내지 못하면 TimeoutError. 🔴 FinanceDataReader 요청에는 시간 제한이 없다 —
+    2026-12-21 주간 update 가 끊긴 연결 하나에서 38시간 넘게 멈춰 그 주 장부가 갱신되지 않았다(fetch_list·fetch 와 같은 알람)."""
+    import signal
+
+    def _alarm(*_):
+        raise TimeoutError(f"{sec}s 시간 초과")
+    prev = signal.signal(signal.SIGALRM, _alarm)
+    signal.alarm(sec)
+    try:
+        return fn()
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, prev)
+
+
 def _fdr(code: str, start, end) -> pd.DataFrame:
     import FinanceDataReader as fdr
-    d = L._retry(lambda: fdr.DataReader(code, start, end))
+    d = L._retry(lambda: time_limited(lambda: fdr.DataReader(code, start, end)))
     if d is None or len(d) == 0:
         return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
     d = d.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]]

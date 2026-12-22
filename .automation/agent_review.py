@@ -115,6 +115,11 @@ def _append(path: Path, rec: dict) -> None:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
+# 일부러 건너뛴 날의 종료 코드. agent-review.sh 가 받아 표시 파일을 남기고 0 으로 끝낸다 —
+# 체인이 '에이전트의견.md 없음'을 실패로 세지 않게(11/30~12/22 매일 거짓 🔴 였다).
+SKIPPED_BY_DESIGN = 4
+
+
 def latest_book() -> dict | None:
     books = [r for r in _read_jsonl(BOOK_LOG) if r.get("kind") == "defensive" and r.get("book")]
     return max(books, key=lambda r: (r["date"], r.get("run_date", ""))) if books else None
@@ -220,7 +225,7 @@ def cmd_run(tickers: list[str] | None, jobs: int, timeout: int, max_age: int) ->
     newest = max(enumerate(every), key=lambda x: (x[1]["date"], x[1].get("run_date", ""), x[0]))[1] if every else None
     if not tickers and newest and newest.get("kind") == "equal_weight":
         print("[에이전트] 모델 북이 동일가중 기준선이라 종목별 의견을 돌리지 않는다 (ml/pead/swap.py) — 건너뜀")
-        return 0
+        return SKIPPED_BY_DESIGN
     if tickers:
         day = book["date"] if book else date.today().isoformat()
         weights = {t: (book or {}).get("book", {}).get(t) for t in tickers}

@@ -37,7 +37,7 @@ PROMPT="오늘 날짜(KST): ${TODAY_ISO_KST} (YYMMDD: ${TODAY_KST})
 네가 할 일은 (a) 다이제스트에서 티커 뽑기 → 티커 전용 실행 한 번, (b) 결과 파일 Read, (c) 글쓰기뿐이다.
 Bash 규칙: 명령은 **앞에서** 실행한다(run_in_background 쓰지 않는다). sleep 으로 기다리지 않는다.
 결과 파일은 **한 번씩만** 읽는다. 파일이 없거나, 내용이 '아직 도는 중' 한 줄뿐이거나, '실패:' 로
-시작하는 줄이 있으면 그 스크립트가 못 끝난 것이다 — 기다리거나 다시 읽지 말고 아래 각 절의
+시작하는 줄이 있으면 그 스크립트가 못 끝난 것이다(paper 만 예외 — 2-a-0 규칙) — 기다리거나 다시 읽지 말고 아래 각 절의
 '실패하면' 규칙대로 넘어간다.
 
 작업:
@@ -124,7 +124,9 @@ Bash 규칙: 명령은 **앞에서** 실행한다(run_in_background 쓰지 않�
 2-a-0. 모델 북 기록·채점은 **셸이 이미 끝내 두었다** — paper_track.py 를 직접 실행하지 않는다.
    .automation/logs/paper-${TODAY_KST}.txt 를 Read 로 한 번 읽는다.
    - 그 안의 score 출력을 **그대로** 옮긴다. 표본이 적다는 경고 줄도 반드시 포함한다
-   - 파일이 없거나 '아직 도는 중'·'실패:' 면 페이퍼 절에 '이번 실행에서 채점 결과를 못 받음'이라고
+   - '경고: record 실패' 줄이 있으면 오늘 북 기록만 실패한 것이다 — 그 아래 score 출력이 있으면 그대로
+     옮기되, 페이퍼 절 첫 줄에 '오늘 북 기록 실패 — 채점은 어제까지 기록 기준'을 적는다
+   - score 출력이 없거나 파일이 '아직 도는 중' 한 줄뿐이면 페이퍼 절에 '이번 실행에서 채점 결과를 못 받음'이라고
      적고 넘어간다. 기다리거나 다시 읽지 않는다
 
 2-a-2. 기관 리서치도 같이 본다 — 셸이 research_feeds.py 를 돌려 둔 .automation/logs/research-${TODAY_KST}.txt 를 Read:
@@ -284,34 +286,67 @@ personal/10-market/data/ 외의 다른 파일은 건드리지 않는다. git com
 # 백그라운드 여부가 그날 LLM 의 선택이 된다 — 12/11~12/22 매일 백그라운드 + sleep 대기로 빠져 단계 상한
 # 600초에 잘렸다(시장데이터 파일 없음). #49 는 paper 만 셸로 옮겼고, 여기서 나머지도 옮긴다:
 #   t=0   market_metrics(인자 없음) · paper record+score · lseg_reports · research_feeds 를 병렬로
-#   market 끝   → [스크리닝] 상위·하위 티커로 news_sentiment
-#   전부 끝     → 봇 시작: 다이제스트 티커만 --tickers-only(수십 초)로, 나머지는 파일 Read, 글쓰기
+#   market 끝   → [스크리닝] 상위·하위 티커로 news_sentiment (예산이 남았을 때만)
+#   전부 끝     → 봇 시작(남은 예산으로 상한): 다이제스트 티커만 --tickers-only, 나머지는 파일 Read, 글쓰기
 # 봇을 news·paper 와 나란히 띄웠더니 봇(86초)이 먼저 읽어 둘 다 '아직 도는 중'이었다(12/22 시험) —
-# 봇이 기다리게 만들면 다시 LLM 선택이 되므로, 셸이 다 기다린 뒤 봇을 띄운다. 최악 ≈ market 480 + news 180 + 봇.
-# 결과 파일은 logs/<이름>-YYMMDD.txt. 내용을 체인 로그에 옮기지 않는다 — 출력의 🔴 줄(체결추적 청산 후보·
-# 백테스트 캐시 경고·paper score)을 감시견이 실패로 센다(겪은 함정 '되먹임'). 로그에는 상태·소요만.
+# 봇이 기다리게 만들면 다시 LLM 선택이 되므로, 셸이 다 기다린 뒤 봇을 띄운다.
+# 결과 파일은 logs/<이름>-YYMMDD.txt(stdout 만 — 봇이 읽는다), stderr 는 같은 이름 .err.
+# 내용을 체인 로그에 옮기지 않는다 — 출력의 🔴 줄(체결추적 청산 후보·백테스트 캐시 경고·paper score)을
+# 감시견·건강검진이 실패로 센다(겪은 함정 '되먹임'). 로그에는 상태·소요만.
+
+# 체인 단계 상한(evening-chain.sh market-snapshot:900) 안에 끝내기 위한 예산. SECONDS = 이 스크립트 경과초.
+STEP_BUDGET=860        # 봇까지 포함해 여기 안에서 끝낸다(체인 상한 900 − 여유 40)
+NEWS_CUTOFF=520        # market 이 이보다 늦게 끝나면 news 를 건너뛴다(news 180 + 봇 몫을 남긴다)
+
+# 끊기면(체인 timeout·Ctrl-C) 백그라운드 사전계산도 같이 정리한다 — pre_run 서브셸의 자식(timeout→python)까지.
+cleanup_jobs() {
+  local j
+  for j in $(jobs -p); do pkill -TERM -P "$j" 2>/dev/null || true; kill -TERM "$j" 2>/dev/null || true; done
+}
+trap cleanup_jobs EXIT
+trap 'cleanup_jobs; exit 143' TERM INT
 
 # 결과 파일 하나를 만든다: 미리 '아직 도는 중' → 끝나면 통째로 바꿔치기(mv). 실패하면 '실패:' 줄을 덧붙인다.
 #   pre_run <이름> <상한초> <명령...>
 pre_run() {
   local name="$1" lim="$2"; shift 2
-  local out="$LOG_DIR/${name}-${TODAY_KST}.txt" t0=$SECONDS rc=0
-  timeout -k 10 "$lim" "$@" > "$out.tmp" 2>&1 < /dev/null || rc=$?
+  local out="$LOG_DIR/${name}-${TODAY_KST}.txt" t0=$SECONDS rc=0 tmp
+  tmp=$(mktemp "$out.XXXXXX")
+  # 버퍼링하면 timeout 으로 죽을 때 앞 출력까지 사라진다
+  PYTHONUNBUFFERED=1 timeout -k 10 "$lim" "$@" > "$tmp" 2> "$out.err" < /dev/null || rc=$?
   if [ "$rc" -ne 0 ]; then
-    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "실패: 시간 상한 ${lim}초 도달로 중단" >> "$out.tmp"
-    else echo "실패: 종료코드 ${rc}" >> "$out.tmp"; fi
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "실패: 시간 상한 ${lim}초 도달로 중단" >> "$tmp"
+    else echo "실패: 종료코드 ${rc} — $(tail -n 1 "$out.err" 2>/dev/null | cut -c1-120)" >> "$tmp"; fi
   fi
-  mv "$out.tmp" "$out"
-  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇 사전계산] ${name} rc=${rc} $((SECONDS - t0))초 $(wc -l < "$out" | tr -d ' ')줄 → logs/${name}-${TODAY_KST}.txt ===" >> "$LOG_FILE"
+  mv "$tmp" "$out"
+  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇 사전계산] ${name} rc=${rc} $((SECONDS - t0))초 $(wc -l < "$out" | tr -d ' ')줄 (stderr $(wc -l < "$out.err" | tr -d ' ')줄) → logs/${name}-${TODAY_KST}.txt ===" >> "$LOG_FILE"
 }
 
 PY_BIN=.automation/.venv/bin/python
 for n in market paper lseg research news; do echo "아직 도는 중" > "$LOG_DIR/${n}-${TODAY_KST}.txt"; done
+
+# lseg·research 는 돌면서 새 발행물을 seen 에 적는다. 봇이 시장데이터 파일을 못 쓰면 그 발행물이 영영
+# 안 나오므로, 먼저 사본을 떠 두고 끝에서 파일이 없으면 되돌린다.
+SEEN_BAK="$LOG_DIR/.seen-bak-${TODAY_KST}"
+rm -rf "$SEEN_BAK"; mkdir -p "$SEEN_BAK"
+for f in lseg-seen.jsonl research-seen.jsonl; do
+  if [ -f "personal/10-market/_reports/$f" ]; then cp -p "personal/10-market/_reports/$f" "$SEEN_BAK/$f"
+  else : > "$SEEN_BAK/$f.absent"; fi
+done
+
 echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇 사전계산] 시작 (market·paper·lseg·research 병렬) ===" >> "$LOG_FILE"
 
 pre_run market 480 "$PY_BIN" .automation/market_metrics.py & MARKET_PID=$!
-# paper 는 record 다음 score — 순서가 있어 한 셸로 묶는다
-pre_run paper 450 bash -c "timeout 300 $PY_BIN .automation/paper_track.py record; timeout 150 $PY_BIN .automation/paper_track.py score" & PAPER_PID=$!
+# paper: record 다음 score. record 가 실패해도 score 는 돌리되(어제까지 기록 채점) 실패를 가리지 않는다.
+# 안쪽 상한 합(280+140+여유)이 바깥 450 안에 들어가야 바깥 timeout 이 '실패:' 를 대신 찍지 않는다.
+pre_run paper 450 bash -c '
+  rec=0; timeout -k 10 280 "$0" .automation/paper_track.py record || rec=$?
+  if [ "$rec" -ne 0 ]; then
+    echo "실패: record 종료코드 ${rec}"
+    echo "경고: record 실패 — 오늘 북이 기록되지 않았다. 아래 채점은 어제까지 기록 기준"
+  fi
+  sc=0; timeout -k 10 140 "$0" .automation/paper_track.py score || sc=$?
+  [ "$rec" -ne 0 ] && exit "$rec"; exit "$sc"' "$PY_BIN" & PAPER_PID=$!
 pre_run lseg 120 "$PY_BIN" .automation/lseg_reports.py & LSEG_PID=$!
 pre_run research 120 "$PY_BIN" .automation/research_feeds.py & RESEARCH_PID=$!
 
@@ -321,7 +356,10 @@ wait "$MARKET_PID" || true
 # [스크리닝] 상위·하위 티커 → news_sentiment. 인자 없이 부르면 206종목을 통째로 다시 받으니 비면 안 돌린다.
 SCREEN_TICKERS=$(awk '/^\[스크리닝\] 유니버스/{s=1;next} s&&/^\[/{exit} s&&/── (상위|하위) ──/{t=1;next} s&&t&&NF&&$1!~/^─/{print $1}' \
   "$LOG_DIR/market-${TODAY_KST}.txt" 2>/dev/null | tr '\n' ' ' || true)
-if [ -n "${SCREEN_TICKERS// /}" ]; then
+if [ "$SECONDS" -gt "$NEWS_CUTOFF" ]; then
+  echo "실패: 예산 부족 — market 이 ${SECONDS}초에 끝나 news 를 건너뜀" > "$LOG_DIR/news-${TODAY_KST}.txt"
+  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇 사전계산] news 건너뜀 — 예산 부족(${SECONDS}초 > ${NEWS_CUTOFF}) ===" >> "$LOG_FILE"
+elif [ -n "${SCREEN_TICKERS// /}" ]; then
   # shellcheck disable=SC2086  # 티커를 낱개 인자로 나눈다
   pre_run news 180 "$PY_BIN" .automation/news_sentiment.py $SCREEN_TICKERS
 else
@@ -331,12 +369,45 @@ fi
 # 봇이 결과 파일을 한 번만 읽고 끝나므로, 읽기 전에 전부 끝나 있어야 한다.
 wait "$PAPER_PID" "$LSEG_PID" "$RESEARCH_PID" 2>/dev/null || true
 
-# 봇이 부르는 건 --tickers-only(수십 초)뿐이지만, 상한은 그대로 둔다(120초 기본 상한에 걸려 백그라운드로 빠지는 일 방지).
-export BASH_DEFAULT_TIMEOUT_MS=300000 BASH_MAX_TIMEOUT_MS=480000
+# 봇이 부르는 건 --tickers-only(수십 초)뿐이다. 120초 기본 상한보다 짧게 둬 백그라운드로 빠질 이유를 없앤다.
+export BASH_DEFAULT_TIMEOUT_MS=90000 BASH_MAX_TIMEOUT_MS=120000
+
+DATA_FILE="personal/10-market/data/${TODAY_KST}-시장데이터.md"
+BOT_MARK="$SEEN_BAK/.bot-start"; : > "$BOT_MARK"
+ALLOWED="Edit(./personal/**) Edit(/${VAULT_DIR}/personal/**) Read(./.automation/logs/**) Read(/${VAULT_DIR}/.automation/logs/**) Bash(.automation/.venv/bin/python .automation/market_metrics.py --tickers-only:*) Bash(${VAULT_DIR}/.automation/.venv/bin/python ${VAULT_DIR}/.automation/market_metrics.py --tickers-only:*)"
+
+# 봇은 남은 예산 안에서만 — 재시도도 예산이 남았을 때만(retry 3 60 은 최악 3회 + 180초 대기라 900 을 넘겼다).
+run_bot() {
+  local n=1 lim rc
+  while :; do
+    lim=$((STEP_BUDGET - SECONDS))
+    if [ "$lim" -lt 60 ]; then echo "봇 건너뜀 — 남은 예산 ${lim}초"; return 1; fi
+    rc=0
+    timeout -k 10 "$lim" bash -c 'source .automation/lib/claude_sandbox.sh; claude_sandboxed "$@"' _ \
+      "$CLAUDE_BIN" -p "$PROMPT" --permission-mode default --disallowedTools "WebFetch WebSearch Agent Task NotebookEdit" \
+      --allowedTools "$ALLOWED" || rc=$?
+    [ "$rc" -eq 0 ] && return 0
+    [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ] && { echo "봇 시간 상한 ${lim}초 도달"; return "$rc"; }
+    # 다시 돌릴 만큼(대기 30 + 최소 봇 120초) 남았을 때만 재시도. 최대 2회.
+    if [ "$n" -ge 2 ] || [ $((STEP_BUDGET - SECONDS)) -lt 150 ]; then echo "봇 실패 (종료코드 ${rc}, ${n}회)"; return "$rc"; fi
+    echo "봇 실패 (종료코드 ${rc}) — 30초 뒤 재시도"
+    sleep 30; n=$((n + 1))
+  done
+}
 
 {
-  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 실행 시작 ==="
-  retry 3 60 claude_sandboxed "$CLAUDE_BIN" -p "$PROMPT" --permission-mode default --disallowedTools "WebFetch WebSearch Agent Task NotebookEdit" --allowedTools "Edit(./personal/**) Edit(/${VAULT_DIR}/personal/**) Read(./.automation/logs/**) Read(/${VAULT_DIR}/.automation/logs/**) Bash(.automation/.venv/bin/python .automation/market_metrics.py --tickers-only:*) Bash(${VAULT_DIR}/.automation/.venv/bin/python ${VAULT_DIR}/.automation/market_metrics.py --tickers-only:*)" 2>&1
+  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 실행 시작 (남은 예산 $((STEP_BUDGET - SECONDS))초) ==="
+  # 봇의 최종 답이 일별 로그에 들어간다 — 🔴 가 섞이면 감시견·건강검진이 실패로 센다
+  run_bot 2>&1 | sed 's/🔴/(빨강)/g' || true
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 실행 종료 ==="
 } >> "$LOG_FILE"
+
+# 이번 실행이 시장데이터 파일을 못 썼으면 seen 을 되돌린다 — 새 발행물이 다음 실행에 다시 나오게.
+if [ ! -s "$DATA_FILE" ] || [ ! "$DATA_FILE" -nt "$BOT_MARK" ]; then
+  for f in lseg-seen.jsonl research-seen.jsonl; do
+    if [ -f "$SEEN_BAK/$f" ]; then cp -p "$SEEN_BAK/$f" "personal/10-market/_reports/$f"
+    elif [ -f "$SEEN_BAK/$f.absent" ]; then rm -f "personal/10-market/_reports/$f"; fi
+  done
+  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 시장데이터 파일 없음 — lseg·research seen 되돌림 ===" >> "$LOG_FILE"
+fi
 echo >> "$LOG_FILE"

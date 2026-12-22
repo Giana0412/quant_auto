@@ -39,19 +39,22 @@ DIGEST_IN="personal/09-newsletters/_digests/${TODAY_KST}-일일요약.md"
 # - 시장데이터: 매일(주말 포함) 만들어지는 파일이라 없으면 항상 배너.
 # - 다이제스트: 주말엔 뉴스레터가 원래 안 와서 없는 게 정상 → 평일(월~금 KST)만.
 # - 에이전트의견: 참고용이라 없으면 그 절만 빠진다 — 배너 없음(감시견이 단계 실패로 센다).
-BANNERS=()
+#   평일 공휴일엔 다이제스트 배너가 뜬다 — "없다"는 사실과 맞으므로 그대로 둔다.
+# BANNER_KEYS 는 중복 검사용 핵심 구절이다 — LLM 이 이모지·대시를 바꿔 적어도 같은 배너로 본다.
+BANNERS=(); BANNER_KEYS=()
 if [ ! -s "$MARKET_IN" ]; then
-  BANNERS+=("⚠️ 오늘 시장 데이터 수집 실패 — 아래 시장 숫자 없음")
+  BANNERS+=("⚠️ 오늘 시장 데이터 수집 실패 — 아래 시장 숫자 없음"); BANNER_KEYS+=("시장 데이터 수집 실패")
 fi
 if [ "$(TZ=Asia/Seoul date -j -f %y%m%d "$TODAY_KST" +%u)" -le 5 ] && [ ! -s "$DIGEST_IN" ]; then
-  BANNERS+=("⚠️ 오늘 뉴스 다이제스트 없음 — 아래 뉴스 절 없음")
+  BANNERS+=("⚠️ 오늘 뉴스 다이제스트 없음 — 아래 뉴스 절 없음"); BANNER_KEYS+=("뉴스 다이제스트 없음")
 fi
 BANNER_RULE=""
 if [ ${#BANNERS[@]} -gt 0 ]; then
   BANNER_RULE="
-0. **맨 위 배너 (빼지 말 것):** ${CONCLUSION_PATH} 와 ${EASY_PATH} 둘 다 **첫 줄**(📈 제목보다 위)에
-   아래 줄을 글자 하나 바꾸지 말고 그대로 넣고, 그다음 빈 줄 하나를 둔다. 셸이 입력 파일이
-   없거나 빈 것을 확인한 결과다 — 이 줄이 없으면 사람은 정상 브리핑으로 읽는다.
+0. **맨 위 배너 (빼지 말 것):** 1번에 해당하면(둘 다 없음) 파일을 만들지 않는다 — 배너만 든 파일도
+   만들지 않는다. 이 줄은 3번·5번에서 ${CONCLUSION_PATH} 와 ${EASY_PATH} 를 **쓸 때** 둘 다
+   **첫 줄**(📈 제목보다 위)에 글자 하나 바꾸지 말고 그대로 넣고, 그다음 빈 줄 하나를 둔다.
+   셸이 입력 파일이 없거나 빈 것을 확인한 결과다 — 이 줄이 없으면 사람은 정상 브리핑으로 읽는다.
 $(printf '   %s\n' "${BANNERS[@]}")
 "
 fi
@@ -200,25 +203,50 @@ PROMPT="오늘 날짜(KST): ${TODAY_ISO_KST} (YYMMDD: ${TODAY_KST})
 
 personal/10-market/_conclusions/ 외의 다른 파일은 건드리지 않는다. git commit/push는 하지 않는다."
 
+RC=0
 {
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [분석봇] 실행 시작 ==="
-  retry 3 60 claude_sandboxed "$CLAUDE_BIN" -p "$PROMPT" --permission-mode default --disallowedTools "WebFetch WebSearch Agent Task NotebookEdit" --allowedTools "Edit(./personal/**) Edit(/${VAULT_DIR}/personal/**) Bash(.automation/send_slack.sh:*)" 2>&1
+  # 끝내 실패해도(set -e) 아래 배너 후처리는 돌아야 한다 — 종료코드는 맨 끝에 돌려준다.
+  retry 3 60 claude_sandboxed "$CLAUDE_BIN" -p "$PROMPT" --permission-mode default --disallowedTools "WebFetch WebSearch Agent Task NotebookEdit" --allowedTools "Edit(./personal/**) Edit(/${VAULT_DIR}/personal/**) Bash(.automation/send_slack.sh:*)" 2>&1 || RC=$?
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [분석봇] 실행 종료 ==="
   echo
 } >> "$LOG_FILE"
 
-# 배너를 LLM 이 빠뜨렸으면 파일에는 셸이 붙인다 — 뒤 단계(dashboard-push)가 이 파일을 읽는다.
-# Slack 은 이미 나갔으므로 로그에 남긴다. 🔴 가 아니라 ⚠️ — 건강검진이 🔴 를 세서
-# 시장봇 실패 하나가 오류 두 건으로 불어나지 않게 한다.
-for f in "$CONCLUSION_PATH" "$EASY_PATH"; do
-  [ -s "$f" ] || continue
-  missing=()
-  for b in "${BANNERS[@]+"${BANNERS[@]}"}"; do
-    # 이모지는 빼고 본문으로 찾는다 — LLM 이 ⚠️ 의 변형 선택자(U+FE0F)를 떨궈도 중복으로 안 붙게.
-    grep -qF "${b#⚠️ }" "$f" || missing+=("$b")
+# 배너를 LLM 이 빠뜨렸으면 셸이 메운다.
+# ① 파일 맨 위에 붙인다 — 뒤 단계(dashboard-push)가 이 파일을 읽는다.
+# ② Slack 은 봇이 claude -p 안에서 **이미 보냈으므로** 빠진 배너 줄만 따로 한 통 보낸다.
+#    --alert 로 보낸다: '발송 성공 → 알림' 을 찍어 07:30 백업의 '→ 그룹' 중복 검사를 안 깬다.
+#    (발송을 셸로 옮기는 근본 수정은 따로.) DRY_SEND=1 이면 보내지 않고 찍기만 한다(시험용).
+# 결론 파일이 없으면 아무것도 안 한다 — 1번 규칙(둘 다 없으면 생략)은 정상이다.
+# 로그엔 🔴 가 아니라 ⚠️ — 건강검진이 🔴 를 세서 시장봇 실패 하나가 오류 두 건으로 불어나지 않게.
+send_banner_alert() {   # 파일
+  if [ "${DRY_SEND:-0}" = 1 ]; then
+    echo "DRY_SEND: .automation/send_slack.sh $1 --alert"; sed 's/^/  | /' "$1"
+  else
+    "$VAULT_DIR/.automation/send_slack.sh" "$1" --alert 2>&1 || echo "배너 알림 발송 실패"
+  fi
+}
+SENT_MISSING=()
+if [ -s "$CONCLUSION_PATH" ]; then
+  for f in "$CONCLUSION_PATH" "$EASY_PATH"; do
+    [ -s "$f" ] || continue
+    missing=()
+    for k in "${!BANNERS[@]}"; do
+      grep -qF "${BANNER_KEYS[$k]}" "$f" || missing+=("${BANNERS[$k]}")
+    done
+    [ ${#missing[@]} -gt 0 ] || continue
+    # 빠진 배너를 한꺼번에, 원래 순서대로 맨 위에 붙인다.
+    { printf '%s\n' "${missing[@]}"; echo; cat "$f"; } > "$f.tmp" && mv "$f.tmp" "$f"
+    echo "=== $(date '+%Y-%m-%d %H:%M:%S') [분석봇] ⚠️ 배너 누락 — 셸이 $(basename "$f") 맨 위에 붙임: ${missing[*]} ===" >> "$LOG_FILE"
+    for m in "${missing[@]}"; do
+      case " ${SENT_MISSING[*]+${SENT_MISSING[*]}} " in *"$m"*) ;; *) SENT_MISSING+=("$m") ;; esac
+    done
   done
-  [ ${#missing[@]} -gt 0 ] || continue
-  # 빠진 배너를 한꺼번에, 원래 순서대로 맨 위에 붙인다.
-  { printf '%s\n' "${missing[@]}"; echo; cat "$f"; } > "$f.tmp" && mv "$f.tmp" "$f"
-  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [분석봇] ⚠️ 배너 누락 — 셸이 $(basename "$f") 맨 위에 붙임 (Slack 발송본에는 없음): ${missing[*]} ===" >> "$LOG_FILE"
-done
+fi
+if [ ${#SENT_MISSING[@]} -gt 0 ]; then
+  tmp=$(mktemp -t conclbanner)
+  { printf '%s\n' "${SENT_MISSING[@]}"; printf '(%s 오늘의 결론 보충 — 위 브리핑에 이 줄이 빠져 있었다)\n' "$TODAY_ISO_KST"; } > "$tmp"
+  { echo "=== $(date '+%Y-%m-%d %H:%M:%S') [분석봇] ⚠️ 배너 따로 발송 ==="; send_banner_alert "$tmp"; } >> "$LOG_FILE"
+  rm -f "$tmp"
+fi
+exit "$RC"

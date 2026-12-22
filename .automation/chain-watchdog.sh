@@ -104,7 +104,8 @@ step_status() {   # 날짜 단계
     *)       echo ok ;;
   esac
 }
-# 한 단계가 대상일까지 **며칠 연속** 실패했나 → "일수|첫 실패일(YYMMDD)".
+# 한 단계가 대상일까지 **몇 회 연속** 실패했나 → "회수|첫 실패일(YYMMDD)".
+# 단위는 '체인이 돈 날' 수다(N회째) — 체인이 안 돈 날은 빠지므로 달력 날수와 다를 수 있어 (MM/DD부터)를 같이 적는다.
 # 🔴 2026-12-22: 시장봇이 12/11~12/22 매일 실패했는데 감시견은 매일 똑같이
 # "체인 단계 2개 실패" 한 줄만 보냈다 — 1일째와 12일째가 같은 강도로 들렸다.
 # 체인이 안 돈 날(그 단계 줄이 없는 날)·건너뛴 날은 세지도 끊지도 않는다 —
@@ -164,6 +165,7 @@ fi
 [ "$DRY" -eq 1 ] || date '+%F %T' > "$BEAT"
 
 PROBLEMS=()
+MAX_UNIT="회"  # 단계 연속은 '체인이 돈 날' 수(회), 체인 미완주는 달력 날수(일)
 MAX_STREAK=0   # 가장 오래 이어진 실패의 일수 — 3 이상이면 제목을 키운다(아래 발송)
 
 # ① 체인 완주 여부 + 며칠째인지.
@@ -186,7 +188,7 @@ elif chain_done "$TODAY"; then
       r=$(step_streak "$TODAY" "$s"); n="${r%%|*}"; first="${r##*|}"
       [ "$n" -ge "$STREAK_LOOKBACK" ] && nd="${n}+" || nd="$n"
       since=""; [ "$n" -gt 1 ] && since=" ($(md_of "$first")부터)"
-      printf '%s\t%s %s일째 실패 — %s%s\n' "$n" "$s" "$nd" "$(step_reason "$TODAY" "$s")" "$since"
+      printf '%s\t%s %s회째 실패 — %s%s\n' "$n" "$s" "$nd" "$(step_reason "$TODAY" "$s")" "$since"
     done | sort -s -t"$(printf '\t')" -k1,1nr
   )
   while IFS="$(printf '\t')" read -r n line; do
@@ -220,7 +222,7 @@ else
     STREAK=$((STREAK + 1))
   done
   PROBLEMS+=("체인 ${STREAK}일째 완주 못 함 — 브리핑이 안 나갔다")
-  MAX_STREAK=$STREAK
+  MAX_STREAK=$STREAK; MAX_UNIT="일"
 fi
 
 # ② 헤드라인 수집. 하루 거르면 복구가 안 되므로 따로 본다.
@@ -333,8 +335,8 @@ trap 'rm -f "$MSG_FILE"' EXIT INT TERM
 STRONG=0; [ "$MAX_STREAK" -ge 3 ] && STRONG=1
 {
   if [ "$STRONG" -eq 1 ]; then
-    printf '🚨🚨 *연속 %s일 실패 — %s 체인 감시*\n' "$MAX_STREAK" "$MD"
-    printf '같은 고장이 %s일째 이어진다. 오늘 손보지 않으면 내일도 같다.\n' "$MAX_STREAK"
+    printf '🚨🚨 *연속 %s%s 실패 — %s 체인 감시*\n' "$MAX_STREAK" "$MAX_UNIT" "$MD"
+    printf '같은 고장이 %s%s째 이어진다(체인 실행일 기준). 오늘 손보지 않으면 내일도 같다.\n' "$MAX_STREAK" "$MAX_UNIT"
   else
     printf '🚨 *%s 체인 감시*\n' "$MD"
   fi
@@ -353,7 +355,7 @@ if [ "$DRY" -eq 1 ]; then
 fi
 
 {
-  echo "$(date '+%F %T') 🚨$([ "$STRONG" -eq 1 ] && echo " 연속 ${MAX_STREAK}일") ${PROBLEMS[*]}"
+  echo "$(date '+%F %T') 🚨$([ "$STRONG" -eq 1 ] && echo " 연속 ${MAX_STREAK}${MAX_UNIT}") ${PROBLEMS[*]}"
   "$VAULT_DIR/.automation/send_slack.sh" "$MSG_FILE" --alert 2>&1 || echo "발송 실패"
   # 장애 하나 = Jira 인시던트 하나. 이어지는 날은 댓글로 붙는다. §jira_incident.py
   /usr/bin/python3 "$VAULT_DIR/.automation/jira_incident.py" open "$MSG_FILE" 2>&1 || true

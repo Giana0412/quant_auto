@@ -279,8 +279,9 @@ fi
   if [ ${#PROBLEMS[@]} -gt 0 ]; then printf '  문제: %s\n' "${PROBLEMS[@]}"; fi
   # 데이터 검증 위반은 전부 로그에 남긴다(메시지 본문엔 3건까지). '경고:' — 🔴 아님.
   if [ ${#WARNINGS[@]} -gt 0 ]; then printf '  경고: %s\n' "${WARNINGS[@]}"; fi
-  # 발송 안 함 — 메시지 본문을 로그에 그대로 남긴다.
-  sed 's/^/  | /' "$MSG_FILE"
+  # 발송 안 함 — 메시지 본문을 로그에 남긴다. 🔴 는 뺀다: 같은 날 두 번째 실행(07:30 백업)이
+  # 첫 실행이 남긴 '  | 🔴 *MM/DD 자동화 점검*' 을 위 ERRORS 로 다시 셌다(20261219.log — 되먹임).
+  sed -e 's/🔴 *//g' -e 's/^/  | /' "$MSG_FILE"
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [건강검진] 실행 종료 ==="
   echo
 } >> "$LOG_FILE"

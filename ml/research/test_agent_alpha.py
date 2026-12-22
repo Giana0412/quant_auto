@@ -299,8 +299,11 @@ def test_usd_cap_stops(tmp_env):
 
 # ── MCP 서버 (Claude Code 러너의 도구) ──
 
-def test_mcp_server_protocol(tmp_env):
+def test_mcp_server_protocol(tmp_env, monkeypatch):
     tmp_path = tmp_env
+    # 자식 서버는 AA_DEV=1 로 떠서 study 가 dev-agent-alpha 다. 부모(pytest)는 AA_DEV 없이 돌면 agent-alpha 라
+    # 세션 경로·장부 study 가 어긋났다 — 부모도 자식과 같은 이름을 쓰게 맞춘다.
+    monkeypatch.setattr(aa, "STUDY", "dev-agent-alpha")
     import subprocess
     import sys
     env = {**os.environ, "AA_ROOT": str(tmp_path), "AA_LEDGER": str(tmp_path / "ledger.jsonl"), "AA_DEV": "1"}

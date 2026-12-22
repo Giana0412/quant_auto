@@ -91,6 +91,51 @@ chain_minutes() {
   e=$(date -j -f '%Y-%m-%d %H:%M:%S' "$e" +%s 2>/dev/null) || return 1
   echo $(( (e - s) / 60 ))
 }
+# 그날 로그에서 한 단계의 **마지막** 판정 → fail | ok | none.
+# 06:00 이 실패하고 07:30 백업이 성공했으면 그날은 성공이다(마지막 줄을 본다).
+# ⚪(재료 없음)는 앞 단계 탓이라 그 단계의 실패로도 성공으로도 세지 않는다(none).
+step_status() {   # 날짜 단계
+  local line
+  line=$(grep "\[저녁체인\] ${2} " "$LOG_DIR/20${1}.log" 2>/dev/null | tail -1)
+  case "$line" in
+    "")      echo none ;;
+    *🔴*)    echo fail ;;
+    *⚪*)    echo none ;;
+    *)       echo ok ;;
+  esac
+}
+# 한 단계가 대상일까지 **며칠 연속** 실패했나 → "일수|첫 실패일(YYMMDD)".
+# 🔴 2026-12-22: 시장봇이 12/11~12/22 매일 실패했는데 감시견은 매일 똑같이
+# "체인 단계 2개 실패" 한 줄만 보냈다 — 1일째와 12일째가 같은 강도로 들렸다.
+# 체인이 안 돈 날(그 단계 줄이 없는 날)·건너뛴 날은 세지도 끊지도 않는다 —
+# 그날은 단계가 실패했는지 모른다. 체인이 안 돈 것 자체는 ① 이 따로 센다.
+STREAK_LOOKBACK=30
+step_streak() {   # 날짜 단계
+  local n=0 first="$1" i d
+  for ((i = 0; i < STREAK_LOOKBACK; i++)); do
+    d=$(TZ=Asia/Seoul date -j -v-"${i}"d -f %y%m%d "$1" +%y%m%d 2>/dev/null) || break
+    chain_skipped "$d" && continue
+    case $(step_status "$d" "$2") in
+      fail) n=$((n + 1)); first="$d" ;;
+      ok)   break ;;
+    esac
+  done
+  echo "${n}|${first}"
+}
+# 그날 마지막 판정이 실패인 단계 이름들 (로그에 찍힌 순서).
+failed_steps() {   # 날짜
+  local s
+  for s in $(sed -n 's/^=== .* \[저녁체인\] \([a-z][a-z-]*\) .*/\1/p' "$LOG_DIR/20${1}.log" 2>/dev/null | awk '!seen[$0]++'); do
+    [ "$(step_status "$1" "$s")" = fail ] && echo "$s"
+  done
+}
+# 실패 사유를 로그 줄에서 꺼낸다 — 🔴 는 뺀다(감시견 출력에 🔴 를 쓰지 않는다, 되먹임).
+step_reason() {   # 날짜 단계
+  grep "\[저녁체인\] ${2} " "$LOG_DIR/20${1}.log" 2>/dev/null | tail -1 \
+    | sed -e "s/^=== .* \[저녁체인\] ${2} //" -e 's/ ===$//' \
+          -e 's/ ([0-9]*초, [0-9:]* 시작)$//' -e 's/🔴 *//g' -e 's/✅ *//g'
+}
+md_of() { TZ=Asia/Seoul date -j -f %y%m%d "$1" +%-m/%-d 2>/dev/null || echo "$1"; }
 
 # ── 재시도 ────────────────────────────────────────────────────────────────
 # 깨어날 때 체인과 같이 떴을 수 있으니 바로 단정하지 않는다.
@@ -119,6 +164,7 @@ fi
 [ "$DRY" -eq 1 ] || date '+%F %T' > "$BEAT"
 
 PROBLEMS=()
+MAX_STREAK=0   # 가장 오래 이어진 실패의 일수 — 3 이상이면 제목을 키운다(아래 발송)
 
 # ① 체인 완주 여부 + 며칠째인지.
 #    "오늘 안 돌았다"보다 "3일째 안 돌았다"가 훨씬 크게 들린다(건강검진 설계 3번).
@@ -134,9 +180,20 @@ elif chain_done "$TODAY"; then
   # 0 이어도 산출물이 없거나 상한의 2배를 넘기면 🔴 를 찍는다 (§evening-chain.sh).
   # 여기서 그걸 주워 올리면 **감시견이 체인의 자기 신고를 전달**하는 셈이 된다 —
   # 같은 판정을 두 군데서 따로 구현하면 반드시 갈라진다.
-  FAILED=$(grep -c '\[저녁체인\].*🔴' "$LOG_DIR/20${TODAY}.log" 2>/dev/null) || FAILED=0
-  [ "${FAILED:-0}" -gt 0 ] 2>/dev/null \
-    && PROBLEMS+=("체인 단계 ${FAILED}개 실패 — grep 🔴 .automation/logs/20${TODAY}.log")
+  # 단계마다 **며칠째**인지 붙이고, 오래된 실패부터 적는다(§step_streak).
+  STEP_LINES=$(
+    for s in $(failed_steps "$TODAY"); do
+      r=$(step_streak "$TODAY" "$s"); n="${r%%|*}"; first="${r##*|}"
+      [ "$n" -ge "$STREAK_LOOKBACK" ] && nd="${n}+" || nd="$n"
+      since=""; [ "$n" -gt 1 ] && since=" ($(md_of "$first")부터)"
+      printf '%s\t%s %s일째 실패 — %s%s\n' "$n" "$s" "$nd" "$(step_reason "$TODAY" "$s")" "$since"
+    done | sort -s -t"$(printf '\t')" -k1,1nr
+  )
+  while IFS="$(printf '\t')" read -r n line; do
+    [ -n "$line" ] || continue
+    PROBLEMS+=("$line")
+    [ "$n" -gt "$MAX_STREAK" ] && MAX_STREAK=$n
+  done <<< "$STEP_LINES"
   # 배터리로 돌았는데 **절전 잠금도 못 걸었으면** 알린다 — 그때는 다음 날 또 기어간다.
   # 🔴 2026-11-29 잠금이 걸린 날까지 알리던 걸 바꿨다. 11/28 은 배터리로 23분에 정상
   # 완주했는데(평소와 같다) 🚨 가 나가 KAN-19 가 하루 더 열려 있었다. 잠금이 걸려도
@@ -163,6 +220,7 @@ else
     STREAK=$((STREAK + 1))
   done
   PROBLEMS+=("체인 ${STREAK}일째 완주 못 함 — 브리핑이 안 나갔다")
+  MAX_STREAK=$STREAK
 fi
 
 # ② 헤드라인 수집. 하루 거르면 복구가 안 되므로 따로 본다.
@@ -269,8 +327,17 @@ fi
 
 MSG_FILE=$(mktemp -t chainwatchdog)
 trap 'rm -f "$MSG_FILE"' EXIT INT TERM
+# 같은 실패가 3일 넘게 이어지면 제목부터 다르게 한다. 🔴 2026-12-11~22 KAN-40 에 매일
+# 똑같은 강도의 댓글이 12번 달렸다 — 1일째와 12일째가 같아 보이면 사람이 안 읽는다.
+# (🔴 는 쓰지 않는다 — 점검 스크립트 자기 출력에 🔴 를 쓰면 되먹임이 생긴다.)
+STRONG=0; [ "$MAX_STREAK" -ge 3 ] && STRONG=1
 {
-  printf '🚨 *%s 체인 감시*\n' "$MD"
+  if [ "$STRONG" -eq 1 ]; then
+    printf '🚨🚨 *연속 %s일 실패 — %s 체인 감시*\n' "$MAX_STREAK" "$MD"
+    printf '같은 고장이 %s일째 이어진다. 오늘 손보지 않으면 내일도 같다.\n' "$MAX_STREAK"
+  else
+    printf '🚨 *%s 체인 감시*\n' "$MD"
+  fi
   for p in "${PROBLEMS[@]}"; do printf -- '- %s\n' "$p"; done
   if [ "$HEADLINE_COLLECT" = 1 ]; then
     printf '\n헤드라인 마지막 %s (%s건) · 라벨날짜 %s일' "$LAST_DATE" "$ROWS_LAST" "$DATES_LABELED"
@@ -286,7 +353,7 @@ if [ "$DRY" -eq 1 ]; then
 fi
 
 {
-  echo "$(date '+%F %T') 🚨 ${PROBLEMS[*]}"
+  echo "$(date '+%F %T') 🚨$([ "$STRONG" -eq 1 ] && echo " 연속 ${MAX_STREAK}일") ${PROBLEMS[*]}"
   "$VAULT_DIR/.automation/send_slack.sh" "$MSG_FILE" --alert 2>&1 || echo "발송 실패"
   # 장애 하나 = Jira 인시던트 하나. 이어지는 날은 댓글로 붙는다. §jira_incident.py
   /usr/bin/python3 "$VAULT_DIR/.automation/jira_incident.py" open "$MSG_FILE" 2>&1 || true

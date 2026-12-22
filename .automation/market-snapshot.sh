@@ -291,7 +291,7 @@ export BASH_DEFAULT_TIMEOUT_MS=300000 BASH_MAX_TIMEOUT_MS=480000
 
 {
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 실행 시작 ==="
-  retry 3 60 claude_sandboxed "$CLAUDE_BIN" -p "$PROMPT" --permission-mode default --disallowedTools "WebFetch WebSearch Agent Task NotebookEdit" --allowedTools "Edit(./personal/**) Read(./.automation/logs/**) Bash(.automation/.venv/bin/python .automation/market_metrics.py:*) Bash(.automation/.venv/bin/python .automation/news_sentiment.py:*) Bash(.automation/.venv/bin/python .automation/lseg_reports.py:*) Bash(.automation/.venv/bin/python .automation/research_feeds.py:*)" 2>&1
+  retry 3 60 claude_sandboxed "$CLAUDE_BIN" -p "$PROMPT" --permission-mode default --disallowedTools "WebFetch WebSearch Agent Task NotebookEdit" --allowedTools "Edit(./personal/**) Edit(/${VAULT_DIR}/personal/**) Read(/${VAULT_DIR}/.automation/logs/**) Bash(.automation/.venv/bin/python .automation/market_metrics.py:*) Bash(.automation/.venv/bin/python .automation/news_sentiment.py:*) Bash(.automation/.venv/bin/python .automation/lseg_reports.py:*) Bash(.automation/.venv/bin/python .automation/research_feeds.py:*)" 2>&1
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 실행 종료 ==="
   wait "$PAPER_PID" 2>/dev/null || true
   # 출력을 로그에 옮기지 않는다 — score 의 🔴 줄을 감시견이 실패로 센다(겪은 함정 '되먹임')

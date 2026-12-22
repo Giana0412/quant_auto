@@ -74,7 +74,7 @@ personal/09-newsletters/_weekly/ 외의 다른 파일은 건드리지 않는다.
 
 {
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [뉴스레터 주간리포트] 실행 시작 ==="
-  retry 3 60 claude_sandboxed "$CLAUDE_BIN" -p "$PROMPT" --permission-mode default --disallowedTools "WebFetch WebSearch Agent Task NotebookEdit" --allowedTools "Edit(./personal/**)" 2>&1
+  retry 3 60 claude_sandboxed "$CLAUDE_BIN" -p "$PROMPT" --permission-mode default --disallowedTools "WebFetch WebSearch Agent Task NotebookEdit" --allowedTools "Edit(./personal/**) Edit(/${VAULT_DIR}/personal/**)" 2>&1
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [뉴스레터 주간리포트] 실행 종료 ==="
   echo
 } >> "$LOG_FILE"

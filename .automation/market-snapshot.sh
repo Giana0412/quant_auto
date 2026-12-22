@@ -33,6 +33,9 @@ PROMPT="오늘 날짜(KST): ${TODAY_ISO_KST} (YYMMDD: ${TODAY_KST})
 벤치마크 대비 상대수익률이다. 그래서 절대 시세가 아니라 **벤치마크를 이기는 쪽이
 어디인가**를 본다. 숫자는 전부 스크립트가 계산하니 옮겨 적기만 한다.
 
+Bash 규칙: 명령은 **앞에서** 실행한다(run_in_background 쓰지 않는다). sleep 으로 기다리거나
+출력 파일을 되풀이해 들여다보지 않는다. market_metrics.py 는 3~4분 걸리는 게 정상이다.
+
 작업:
 1. personal/09-newsletters/_digests/${TODAY_KST}-일일요약.md 가 있으면 읽고, 거기 언급된
    **상장 기업**의 야후 파이낸스 티커를 뽑는다 (예: 메타→META, 삼성전자→005930.KS,
@@ -107,13 +110,11 @@ PROMPT="오늘 날짜(KST): ${TODAY_ISO_KST} (YYMMDD: ${TODAY_KST})
      옮긴다 — 내용 요약은 하지 않는다(PDF 를 읽지 않았으므로 지어내면 안 된다)
    - 이 단계가 실패해도 무시하고 진행한다. 보조 정보다
 
-2-a-0. 🔴 **오늘의 모델 북을 기록한다** (다른 무엇보다 먼저):
-   .automation/.venv/bin/python .automation/paper_track.py record
-   - 파이프라인의 모델 북(2026-11-29 부터 동일가중 기준선)을 남기는 단계다. 이게 없으면 나중에
-     '이 시스템이 도움이 됐나' 를 채점할 방법이 없다(실제로 그 구멍이 있었다)
-   - 이어서 누적 성적을 본다: .automation/.venv/bin/python .automation/paper_track.py score
-   - score 출력을 **그대로** 옮긴다. 표본이 적다는 경고 줄도 반드시 포함한다
-   - 실패해도 무시하고 진행한다
+2-a-0. 모델 북 기록·채점은 **셸이 이미 따로 돌리고 있다** — paper_track.py 를 직접 실행하지 않는다.
+   3번(파일 작성) 바로 전에 .automation/logs/paper-${TODAY_KST}.txt 를 Read 로 한 번 읽는다.
+   - 그 안의 score 출력을 **그대로** 옮긴다. 표본이 적다는 경고 줄도 반드시 포함한다
+   - 파일이 없거나 '아직 도는 중' 한 줄뿐이면 페이퍼 절에 '이번 실행에서 채점 결과를 못 받음'이라고
+     적고 넘어간다. 기다리거나 다시 읽지 않는다
 
 2-a-2. 기관 리서치도 같이 본다:
    .automation/.venv/bin/python .automation/research_feeds.py
@@ -270,9 +271,31 @@ PROMPT="오늘 날짜(KST): ${TODAY_ISO_KST} (YYMMDD: ${TODAY_KST})
 
 personal/10-market/data/ 외의 다른 파일은 건드리지 않는다. git commit/push는 하지 않는다."
 
+# 🔴 2026-12-22: 모델 북 기록·채점은 LLM 이 정할 게 없다 — 셸이 claude 와 나란히 돌린다.
+# record 가 ~120초로 claude -p 의 Bash 기본 상한(120초)을 넘기자, 봇이 백그라운드 실행 + sleep 대기로
+# 빠져 12/11~12/22 매일 단계 상한 600초에 잘렸다(시장데이터 파일 없음, 세션 기록으로 확인).
+# 결과는 파일로 남기고 봇은 그 파일만 읽는다.
+PAPER_OUT="$LOG_DIR/paper-${TODAY_KST}.txt"
+echo "아직 도는 중" > "$PAPER_OUT"
+(
+  {
+    timeout 300 .automation/.venv/bin/python .automation/paper_track.py record
+    timeout 150 .automation/.venv/bin/python .automation/paper_track.py score
+  } > "$PAPER_OUT.tmp" 2>&1
+  mv "$PAPER_OUT.tmp" "$PAPER_OUT"
+) &
+PAPER_PID=$!
+
+# 봇이 timeout 인자를 빠뜨려도 3~4분 걸리는 market_metrics.py 가 120초에 잘리지 않게.
+export BASH_DEFAULT_TIMEOUT_MS=300000 BASH_MAX_TIMEOUT_MS=480000
+
 {
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 실행 시작 ==="
-  retry 3 60 claude_sandboxed "$CLAUDE_BIN" -p "$PROMPT" --permission-mode default --disallowedTools "WebFetch WebSearch Agent Task NotebookEdit" --allowedTools "Edit(./personal/**) Bash(.automation/.venv/bin/python .automation/market_metrics.py:*) Bash(.automation/.venv/bin/python .automation/news_sentiment.py:*) Bash(.automation/.venv/bin/python .automation/lseg_reports.py:*) Bash(.automation/.venv/bin/python .automation/research_feeds.py:*) Bash(.automation/.venv/bin/python .automation/paper_track.py:*)" 2>&1
+  retry 3 60 claude_sandboxed "$CLAUDE_BIN" -p "$PROMPT" --permission-mode default --disallowedTools "WebFetch WebSearch Agent Task NotebookEdit" --allowedTools "Edit(./personal/**) Read(./.automation/logs/**) Bash(.automation/.venv/bin/python .automation/market_metrics.py:*) Bash(.automation/.venv/bin/python .automation/news_sentiment.py:*) Bash(.automation/.venv/bin/python .automation/lseg_reports.py:*) Bash(.automation/.venv/bin/python .automation/research_feeds.py:*)" 2>&1
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 실행 종료 ==="
+  wait "$PAPER_PID" 2>/dev/null || true
+  # 출력을 로그에 옮기지 않는다 — score 의 🔴 줄을 감시견이 실패로 센다(겪은 함정 '되먹임')
+  if [ "$(cat "$PAPER_OUT" 2>/dev/null)" = "아직 도는 중" ]; then paper_state="못 끝남"; else paper_state="완료 ($(wc -l < "$PAPER_OUT" | tr -d ' ')줄)"; fi
+  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [페이퍼] 기록·채점 ${paper_state} → logs/paper-${TODAY_KST}.txt ==="
   echo
 } >> "$LOG_FILE"

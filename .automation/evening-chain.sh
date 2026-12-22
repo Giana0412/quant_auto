@@ -207,9 +207,13 @@ fi
 # 프롬프트에 절이 셋 늘어(워치리스트·매크로일정·뉴스대조) 마크다운 작성량이
 # 늘었고, 같은 날 13:52 런은 278초에 끝났는데 14:22 런은 420초를 넘겼다.
 # daily-conclusion 도 같은 이유로 420 → 480. 절을 더 붙일 때마다 여기를 같이 봐야 한다.
+#
+# 🔴 2026-12-22 market-snapshot 600 → 900. 이번엔 스크립트가 느려졌다 — market_metrics 71초(9월) →
+# 130~180초(12월 초) → 314초(12/22, paper_track record 와 나란히 돌 때). 12/11~12/22 매일 600초에
+# 잘렸다(직접 원인은 claude -p 의 Bash 120초 상한 → 백그라운드·sleep 대기, market-snapshot.sh 참고).
 declare -a STEPS=(
   "archive-newsletters:900"   # 메일 수집 + 다이제스트 — 제일 오래 걸린다
-  "market-snapshot:600"       # 스크립트 102초 + LLM. 절이 늘면 LLM 쪽이 늘어난다
+  "market-snapshot:900"       # market_metrics ~200~310초 + news_sentiment + LLM 작성
   # TradingAgents 세컨드 오피니언(§agent_review.py) — 구독(claude -p)으로 돈다.
   # 실측 2026-11-06: GILD 1종목 293초(애널리스트 3 + 토론 + 매니저, 호출당 ~5초).
   # 6종목 ÷ 동시 2 = 3물결 × ~300초 ≈ 15분. 상한은 2배 남짓으로 잡는다.

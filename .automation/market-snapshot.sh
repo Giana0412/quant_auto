@@ -298,13 +298,18 @@ personal/10-market/data/ 외의 다른 파일은 건드리지 않는다. git com
 STEP_BUDGET=860        # 봇까지 포함해 여기 안에서 끝낸다(체인 상한 900 − 여유 40)
 NEWS_CUTOFF=520        # market 이 이보다 늦게 끝나면 news 를 건너뛴다(news 180 + 봇 몫을 남긴다)
 
-# 끊기면(체인 timeout·Ctrl-C) 백그라운드 사전계산도 같이 정리한다 — pre_run 서브셸의 자식(timeout→python)까지.
+# 끊기면(체인 timeout·Ctrl-C) 백그라운드 사전계산도 같이 정리한다. 자식만 죽이면 안 된다 — timeout 은 바로 아래
+# 자식에게만 신호를 넘겨서 paper 의 bash -c 아래 timeout→python 이 고아로 남았다(12/23 시험). 트리째 죽인다.
+kill_tree() {
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
+  kill -TERM "$1" 2>/dev/null || true
+}
 cleanup_jobs() {
   local j
-  for j in $(jobs -p); do pkill -TERM -P "$j" 2>/dev/null || true; kill -TERM "$j" 2>/dev/null || true; done
+  for j in $(jobs -p); do kill_tree "$j"; done
+  restore_seen_if_no_data
 }
-trap cleanup_jobs EXIT
-trap 'cleanup_jobs; exit 143' TERM INT
 
 # 결과 파일 하나를 만든다: 미리 '아직 도는 중' → 끝나면 통째로 바꿔치기(mv). 실패하면 '실패:' 줄을 덧붙인다.
 #   pre_run <이름> <상한초> <명령...>
@@ -329,6 +334,24 @@ for n in market paper lseg research news; do echo "아직 도는 중" > "$LOG_DI
 # 안 나오므로, 먼저 사본을 떠 두고 끝에서 파일이 없으면 되돌린다.
 SEEN_BAK="$LOG_DIR/.seen-bak-${TODAY_KST}"
 rm -rf "$SEEN_BAK"; mkdir -p "$SEEN_BAK"
+DATA_FILE="personal/10-market/data/${TODAY_KST}-시장데이터.md"
+RUN_MARK="$SEEN_BAK/.run-start"; : > "$RUN_MARK"   # 시장데이터 파일이 이보다 새것이어야 '이번 실행이 썼다'
+# 이번 실행이 시장데이터 파일을 못 썼으면 seen 을 되돌린다 — 새 발행물이 다음 실행에 다시 나오게.
+# 정상 종료든 중간에 끊긴 경우든(EXIT·TERM trap) 같은 판단을 한다.
+restore_seen_if_no_data() {
+  [ -f "$RUN_MARK" ] || return 0
+  if [ ! -s "$DATA_FILE" ] || [ ! "$DATA_FILE" -nt "$RUN_MARK" ]; then
+    local f
+    for f in lseg-seen.jsonl research-seen.jsonl; do
+      if [ -f "$SEEN_BAK/$f" ]; then cp -p "$SEEN_BAK/$f" "personal/10-market/_reports/$f"
+      elif [ -f "$SEEN_BAK/$f.absent" ]; then rm -f "personal/10-market/_reports/$f"; fi
+    done
+    echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 시장데이터 파일 없음 — lseg·research seen 되돌림 ===" >> "$LOG_FILE"
+  fi
+  rm -f "$RUN_MARK"   # 한 번만
+}
+trap cleanup_jobs EXIT
+trap 'exit 143' TERM INT   # exit 가 EXIT trap(cleanup_jobs)을 부른다
 for f in lseg-seen.jsonl research-seen.jsonl; do
   if [ -f "personal/10-market/_reports/$f" ]; then cp -p "personal/10-market/_reports/$f" "$SEEN_BAK/$f"
   else : > "$SEEN_BAK/$f.absent"; fi
@@ -372,8 +395,6 @@ wait "$PAPER_PID" "$LSEG_PID" "$RESEARCH_PID" 2>/dev/null || true
 # 봇이 부르는 건 --tickers-only(수십 초)뿐이다. 120초 기본 상한보다 짧게 둬 백그라운드로 빠질 이유를 없앤다.
 export BASH_DEFAULT_TIMEOUT_MS=90000 BASH_MAX_TIMEOUT_MS=120000
 
-DATA_FILE="personal/10-market/data/${TODAY_KST}-시장데이터.md"
-BOT_MARK="$SEEN_BAK/.bot-start"; : > "$BOT_MARK"
 ALLOWED="Edit(./personal/**) Edit(/${VAULT_DIR}/personal/**) Read(./.automation/logs/**) Read(/${VAULT_DIR}/.automation/logs/**) Bash(.automation/.venv/bin/python .automation/market_metrics.py --tickers-only:*) Bash(${VAULT_DIR}/.automation/.venv/bin/python ${VAULT_DIR}/.automation/market_metrics.py --tickers-only:*)"
 
 # 봇은 남은 예산 안에서만 — 재시도도 예산이 남았을 때만(retry 3 60 은 최악 3회 + 180초 대기라 900 을 넘겼다).
@@ -402,12 +423,5 @@ run_bot() {
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 실행 종료 ==="
 } >> "$LOG_FILE"
 
-# 이번 실행이 시장데이터 파일을 못 썼으면 seen 을 되돌린다 — 새 발행물이 다음 실행에 다시 나오게.
-if [ ! -s "$DATA_FILE" ] || [ ! "$DATA_FILE" -nt "$BOT_MARK" ]; then
-  for f in lseg-seen.jsonl research-seen.jsonl; do
-    if [ -f "$SEEN_BAK/$f" ]; then cp -p "$SEEN_BAK/$f" "personal/10-market/_reports/$f"
-    elif [ -f "$SEEN_BAK/$f.absent" ]; then rm -f "personal/10-market/_reports/$f"; fi
-  done
-  echo "=== $(date '+%Y-%m-%d %H:%M:%S') [시장봇] 시장데이터 파일 없음 — lseg·research seen 되돌림 ===" >> "$LOG_FILE"
-fi
+restore_seen_if_no_data
 echo >> "$LOG_FILE"

@@ -243,7 +243,9 @@ step_artifact() {
   case "$1" in
     market-snapshot)  echo "$VAULT_DIR/personal/10-market/data/${CHAIN_DATE}-시장데이터.md" ;;
     daily-conclusion) echo "$VAULT_DIR/personal/10-market/_conclusions/${CHAIN_DATE}-오늘의결론.md" ;;
-    agent-review)     echo "$VAULT_DIR/personal/10-market/data/${CHAIN_DATE}-에이전트의견.md" ;;
+    # 일부러 건너뛴 날(모델 북 = 동일가중 기준선)은 산출물이 없는 게 정상이다 — agent-review.sh 가 남긴 표시로 안다.
+    agent-review)     [ -e "$LOG_DIR/.agent-review-skip-${CHAIN_DATE}" ] && echo "" \
+                        || echo "$VAULT_DIR/personal/10-market/data/${CHAIN_DATE}-에이전트의견.md" ;;
     # 나머지는 산출물이 "조용한 게 정상"이다 — 이벤트알림은 새 이벤트가 없으면
     # 아무것도 안 보내고, 헤드라인은 자기 JSONL 에 append 만 한다(건수는 감시견이 본다).
     *) echo "" ;;

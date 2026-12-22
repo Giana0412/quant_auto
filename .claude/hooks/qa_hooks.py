@@ -76,7 +76,9 @@ def pre_edit(data: dict) -> None:
     if _in_prod(p):
         block(f"운영 클론({PROD})은 launchd 가 도는 곳이라 직접 고치지 않는다. 개발 클론에서 고쳐 PR → 병합 → /deploy.")
     for base in {ROOT, cwd}:
-        if _inside(p, base / "personal"):
+        # 진짜 personal/ 은 자체 git 을 가진 저장소다(운영 클론). 개발 클론·worktree 의 personal/ 은 git 없는
+        # 시험용 사본이라 막지 않는다 — 시장봇 시험 실행이 여기서 막혔다(2026-12-22).
+        if _inside(p, base / "personal") and (base / "personal" / ".git").exists():
             block("personal/ 은 자체 git 을 가진 별도 저장소다(브리핑·체결 기록). 이 작업에서 고치지 않는다. "
                   "정말 필요하면 사용자에게 먼저 묻는다.")
     if name.startswith(".env") or name.endswith(".env") or name == "senders.json" or name.endswith((".key", ".pem")):

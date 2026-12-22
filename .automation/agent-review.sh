@@ -49,5 +49,13 @@ if [ "$rc" -eq 3 ] && [ -x "$BASE_PY" ]; then
   rc=$?
 fi
 
+# 4 = 일부러 건너뜀(모델 북이 동일가중 기준선 — 의견을 붙일 고른 종목이 없다). 실패가 아니다.
+# 체인이 산출물(에이전트의견.md) 대신 볼 표시 파일을 남긴다(§evening-chain.sh step_artifact).
+if [ "$rc" -eq 4 ]; then
+  touch "$LOG_DIR/.agent-review-skip-${CHAIN_DATE:-$(TZ=Asia/Seoul date +%y%m%d)}"
+  log "일부러 건너뜀 (동일가중 기준선) — 실패 아님"
+  exit 0
+fi
+
 log "rc=$rc"
 exit "$rc"

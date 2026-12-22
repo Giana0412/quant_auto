@@ -283,3 +283,16 @@ def test_ear_live_too_many_price_failures():
     assert too_many_failures(200, 2667)          # 7.5%
     assert too_many_failures(2667, 2667)         # 네트워크 끊김
     assert not too_many_failures(0, 0)
+
+
+def test_ear_live_time_limited():
+    import time
+
+    import pytest
+
+    from kr.ear_live import time_limited
+    assert time_limited(lambda: 7, sec=2) == 7
+    t0 = time.time()
+    with pytest.raises(TimeoutError):
+        time_limited(lambda: time.sleep(30), sec=1)     # 끊긴 연결에서 무한 대기하던 것
+    assert time.time() - t0 < 5

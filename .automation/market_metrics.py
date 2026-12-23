@@ -208,10 +208,12 @@ WATCHLIST_LOG = Path("personal/10-market/_watchlist/watchlist.jsonl")
 MACRO_CALENDAR = Path(".automation/macro-calendar.json")
 
 
-def fetch(extra_tickers=()):
-    tick = dict(EXTRA)
-    for g in GROUPS.values():
-        tick.update(g)
+def fetch(extra_tickers=(), only=False):
+    # only=True: 벤치마크 + 인자 종목만 받는다(--tickers-only). 그룹 ETF 를 안 받으니 수 초면 끝난다.
+    tick = {"ACWI": BENCH} if only else dict(EXTRA)
+    if not only:
+        for g in GROUPS.values():
+            tick.update(g)
     # 인자로 받은 종목은 티커를 그대로 이름으로 쓴다 (한글 라벨이 없으므로)
     for t in extra_tickers:
         tick.setdefault(t, t)
@@ -925,8 +927,88 @@ def trade_followup(b):
     return out
 
 
+def ticker_rows(df, b, names):
+    """인자로 받은 종목의 벤치 대비 지표. scr 내림차순(NaN 은 맨 뒤)."""
+    srows = []
+    for name in names:
+        if name not in df.columns:
+            continue
+        s = df[name].dropna()
+        e1, e3 = excess(s, b, LOOKBACKS[0]), excess(s, b, LOOKBACKS[1])
+        if e1 is None or e3 is None:
+            continue
+        idx = s.index.intersection(b.index)
+        rel = (returns(s[idx]).dropna() - returns(b[idx]).dropna()).dropna()
+        z = zscores(rel, 60).dropna()
+        zz = float(z.iloc[-1]) if len(z) else 0.0
+        try:
+            bt = float(beta(s[idx], b[idx], Window(63, 0)).dropna().iloc[-1])
+        except Exception:
+            bt = float("nan")
+        rsi, mdir = momentum(s)
+        scr = info_score(e1, rel_vol(rel))
+        srows.append((e1, e3, zz, bt, name, rsi, mdir, scr))
+    srows.sort(key=lambda r: r[7] if not pd.isna(r[7]) else float("-inf"), reverse=True)
+    return srows
+
+
+def print_ticker_table(df, b, names):
+    """[종목] 절을 찍고 행을 돌려준다 — 본 실행과 --tickers-only 가 같은 표를 쓰게."""
+    print("\n[종목] 벤치마크 대비 (위험조정순 · scr=변동성대비초과수익)")
+    print(f"  {'':12}{'scr':>7}{'1개월':>9}{'3개월':>9}{'z':>7}{'베타':>7}")
+    srows = ticker_rows(df, b, names)
+    for e1, e3, zz, bt, name, rsi, mdir, scr in srows:
+        scr_txt = f"{scr:>+6.2f}" if not pd.isna(scr) else "   -  "
+        print(f"  {name:12}{scr_txt}{e1:>+8.1f}%{e3:>+8.1f}%{zz:>+7.1f}{bt:>7.2f}")
+    if not srows:
+        print("  (조회된 종목 없음)")
+    return srows
+
+
+def tickers_only(extras):
+    """`--tickers-only 티커...` — 뉴스 연계 종목만 본다. 2026-12-22 market-snapshot.sh 구조 개선.
+
+    셸이 무거운 본 실행(인자 없음, 200~310초)을 봇보다 먼저 돌려 파일로 남기고, 봇은
+    다이제스트에서 뽑은 티커로 이것만 부른다. 그래서 본 실행의 [모멘텀]·[스트레치]·
+    [실적발표 14일 내] 에는 뉴스 종목이 빠진다 — 그 몫을 여기서 같이 찍는다.
+    🔴 빌드업 로그(log_buildup)를 쓰지 않는다. 본 실행과 같은 날 병합되며 stretched_n·
+    top_group 을 이 실행 값으로 덮어쓰기 때문이다. 워치리스트도 안 본다(본 실행 몫).
+    """
+    if not extras:
+        print("[종목] 티커 인자 없음", file=sys.stderr)
+        return 2
+    df, failed = fetch(extras, only=True)
+    if BENCH not in df.columns:
+        print("벤치마크(ACWI) 를 못 받았다 — 상대값 계산 불가", file=sys.stderr)
+        return 1
+    b = df[BENCH].dropna()
+    srows = print_ticker_table(df, b, extras)
+    hot = [(rsi, mdir, n) for _, _, _, _, n, rsi, mdir, _ in srows
+           if not pd.isna(rsi) and (rsi >= RSI_HOT or rsi <= RSI_COLD)]
+    print("\n[종목 모멘텀]")
+    print("  " + " · ".join(
+        f"{n} RSI{r:.0f}({'과열' if r >= RSI_HOT else '과매도'}/MACD{d or '-'})"
+        for r, d, n in sorted(hot, key=lambda x: -x[0])) if hot
+        else f"  과열·과매도 없음 (RSI {RSI_COLD}~{RSI_HOT})")
+    st = sorted((zz, n) for _, _, zz, _, n, _, _, _ in srows if abs(zz) >= Z_STRETCH)
+    print("\n[종목 스트레치]")
+    print("  " + " · ".join(f"{n} {z:+.1f}σ" for z, n in st) if st else f"  없음 (|z|>={Z_STRETCH})")
+    print("\n[종목 실적발표 14일 내]")
+    ev = earnings_soon([r[4] for r in srows])
+    if ev:
+        for n, t, d in ev:
+            print(f"  {t} — {d} (D-{n})")
+    else:
+        print("  없음")
+    if failed:
+        print(f"\n[조회실패] {', '.join(failed)}", file=sys.stderr)
+    return 0
+
+
 def main():
     extras = [a for a in sys.argv[1:] if not a.startswith("-")]
+    if "--tickers-only" in sys.argv:
+        return tickers_only(extras)
     # 팀 워치리스트는 인자로 안 줘도 항상 조회한다 — 팀원이 watchlist.py 로
     # 넣어두면 그날부터 자동으로 브리핑에 뜨게 하려는 것이다(누가 매일 티커를
     # 손으로 다시 넘겨야 한다면 "수시로 공유"가 성립하지 않는다).
@@ -1023,37 +1105,12 @@ def main():
 
     # ── 뉴스에서 넘어온 개별 종목 ────────────────────────────────────────
     if extras:
-        print("\n[종목] 벤치마크 대비 (위험조정순 · scr=변동성대비초과수익)")
-        print(f"  {'':12}{'scr':>7}{'1개월':>9}{'3개월':>9}{'z':>7}{'베타':>7}")
-        srows = []
-        for name in extras:
-            if name not in df.columns:
-                continue
-            s = df[name].dropna()
-            e1, e3 = excess(s, b, LOOKBACKS[0]), excess(s, b, LOOKBACKS[1])
-            if e1 is None or e3 is None:
-                continue
-            idx = s.index.intersection(b.index)
-            rel = (returns(s[idx]).dropna() - returns(b[idx]).dropna()).dropna()
-            z = zscores(rel, 60).dropna()
-            zz = float(z.iloc[-1]) if len(z) else 0.0
-            try:
-                bt = float(beta(s[idx], b[idx], Window(63, 0)).dropna().iloc[-1])
-            except Exception:
-                bt = float("nan")
-            rsi, mdir = momentum(s)
-            scr = info_score(e1, rel_vol(rel))
-            srows.append((e1, e3, zz, bt, name, rsi, mdir, scr))
+        srows = print_ticker_table(df, b, extras)
+        for e1, e3, zz, bt, name, rsi, mdir, scr in srows:
             if abs(zz) >= Z_STRETCH:
                 stretched.append((zz, name))
             if not pd.isna(rsi) and (rsi >= RSI_HOT or rsi <= RSI_COLD):
                 hot_cold.append((rsi, mdir, name))
-        srows.sort(key=lambda r: r[7] if not pd.isna(r[7]) else float("-inf"), reverse=True)
-        for e1, e3, zz, bt, name, rsi, mdir, scr in srows:
-            scr_txt = f"{scr:>+6.2f}" if not pd.isna(scr) else "   -  "
-            print(f"  {name:12}{scr_txt}{e1:>+8.1f}%{e3:>+8.1f}%{zz:>+7.1f}{bt:>7.2f}")
-        if not srows:
-            print("  (조회된 종목 없음)")
 
     # ── 워치리스트: 팀원이 조사해 넣은 종목이 실제로 이기고 있나 ──────────
     # 1차 미팅 공통 액션 아이템("종목 조사 결과는 수시로 파이프라인으로 공유")의

@@ -83,8 +83,23 @@ STREAK_LAST="${STREAK_RAW##*|}"
 
 MARKET_FILE="personal/10-market/data/${TODAY}-시장데이터.md"
 CONCL_FILE="personal/10-market/_conclusions/${TODAY}-오늘의결론.md"
-[ -f "$MARKET_FILE" ] && MARKET_OK=1 || MARKET_OK=0
+[ -s "$MARKET_FILE" ] && MARKET_OK=1 || MARKET_OK=0   # 빈 파일도 없음으로 본다
 [ -f "$CONCL_FILE" ]  && CONCL_OK=1  || CONCL_OK=0
+
+# 시장데이터가 **며칠째** 없나 (설계 3번). 🔴 2026-12-11~22 시장봇이 12일 연속 실패했는데
+# 여기는 매일 똑같이 "시장데이터 파일 없음" 한 줄이었다 — 1일째와 12일째가 같게 들렸다.
+# 뉴스레터와 달리 주말에도 만들어지는 파일이라 1일째부터 센다.
+market_streak() {
+  local i d
+  for i in $(seq 0 30); do
+    d=$(TZ=Asia/Seoul date -j -v-"${i}"d -f %y%m%d "$TODAY" +%y%m%d 2>/dev/null) || break
+    if [ -s "personal/10-market/data/${d}-시장데이터.md" ]; then echo "$i|$d"; return; fi
+  done
+  echo "31+|-"
+}
+MARKET_STREAK_RAW=$(market_streak)
+MARKET_STREAK="${MARKET_STREAK_RAW%%|*}"
+MARKET_LAST="${MARKET_STREAK_RAW##*|}"
 
 # 전략백테스트 캐시(주간, strategy-backtest-weekly.sh) 신선도.
 # 로그·산출물만 보는 이 스크립트가 캐시 안쪽 값(as_of)까지 못 보면, 캐시가 며칠째
@@ -181,7 +196,11 @@ fi
 # 문제로 본다 — 11일 장애는 잡고 주말은 안 잡는 선.
 [ "${STREAK_DAYS%%+*}" -ge 3 ] 2>/dev/null \
   && PROBLEMS+=("뉴스레터 ${STREAK_DAYS}일째 0건 (마지막 ${STREAK_LAST})") || true
-[ "$MARKET_OK" -eq 0 ] && PROBLEMS+=("시장데이터 파일 없음")
+if [ "$MARKET_OK" -eq 0 ]; then
+  m="시장데이터 파일 없음 — ${MARKET_STREAK}일째 (마지막 ${MARKET_LAST})"
+  [ "$CONCL_OK" -eq 1 ] && m="$m · 오늘의 결론은 시장 숫자 없이 나갔다"
+  PROBLEMS+=("$m")
+fi
 [ "$CONCL_OK" -eq 0 ]  && PROBLEMS+=("오늘의결론 파일 없음")
 [ "$ERRORS" -gt 0 ] && PROBLEMS+=("로그에 오류 표시 ${ERRORS}건")
 # 🔴 "조회 실패"와 "데이터 정체"를 섞지 않는다. 섞으면 스크립트가 없을 때
@@ -260,8 +279,9 @@ fi
   if [ ${#PROBLEMS[@]} -gt 0 ]; then printf '  문제: %s\n' "${PROBLEMS[@]}"; fi
   # 데이터 검증 위반은 전부 로그에 남긴다(메시지 본문엔 3건까지). '경고:' — 🔴 아님.
   if [ ${#WARNINGS[@]} -gt 0 ]; then printf '  경고: %s\n' "${WARNINGS[@]}"; fi
-  # 발송 안 함 — 메시지 본문을 로그에 그대로 남긴다.
-  sed 's/^/  | /' "$MSG_FILE"
+  # 발송 안 함 — 메시지 본문을 로그에 남긴다. 🔴 는 뺀다: 같은 날 두 번째 실행(07:30 백업)이
+  # 첫 실행이 남긴 '  | 🔴 *MM/DD 자동화 점검*' 을 위 ERRORS 로 다시 셌다(20261219.log — 되먹임).
+  sed -e 's/🔴 *//g' -e 's/^/  | /' "$MSG_FILE"
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') [건강검진] 실행 종료 ==="
   echo
 } >> "$LOG_FILE"

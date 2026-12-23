@@ -433,3 +433,35 @@ PostgreSQL(load.py)은 적재가 필요하다. DuckDB 는 parquet·jsonl 을 **�
 - **샌드박스 시험 (`lib/test_claude_sandbox.sh --llm`).** #50(cd 뒤 Write 거부)과 #49(Bash 상한)를 회귀 시험으로 붙였다.
   알아 둘 것: Claude Code(2.1.x)는 상한을 넘긴 Bash 명령을 죽이지 않고 **백그라운드로 넘긴다**. 그래서 표시 파일로는 못 가리고,
   `--output-format stream-json` 의 도구 결과에서 `timedOutAfterMs`·`backgroundTaskId` 를 본다.
+
+---
+
+---
+
+## market-snapshot.sh — LLM 이 정할 게 없는 스크립트는 셸이 미리 돌린다 (2026-12-22)
+
+시장봇(`claude -p`)이 `market_metrics.py`(200~310초)·`lseg_reports.py`·`research_feeds.py`·`news_sentiment.py` 를
+직접 Bash 로 돌리던 구조를 바꿨다. timeout 인자를 넘기느냐·백그라운드로 돌리느냐가 그날 LLM 의 선택이라 단계 소요가
+흔들렸고, 12/11~12/22 는 매일 백그라운드 + sleep 대기로 빠져 단계 상한(600초)에 잘렸다. #49 에서 paper 만 셸로 옮겼다.
+
+| 스크립트 | LLM 입력 필요? | 지금 누가 |
+|---|---|---|
+| `market_metrics.py` (인자 없음) | 없음 | 셸, t=0 → `logs/market-YYMMDD.txt` (상한 480초) |
+| `paper_track.py record·score` | 없음 | 셸, t=0 → `logs/paper-YYMMDD.txt` (#49) |
+| `lseg_reports.py` · `research_feeds.py` | 없음 | 셸, t=0 → `logs/lseg-…`·`logs/research-…` (각 120초) |
+| `news_sentiment.py` | [스크리닝] 상위·하위 티커 — **market 출력에서 기계적으로** 뽑힌다 | 셸, market 끝난 뒤 awk 로 티커 추출 → `logs/news-…` (180초). 셸이 전부 기다린 뒤 봇을 띄운다 |
+| `market_metrics.py --tickers-only <티커>` | 다이제스트 종목 → 티커 (**LLM 판단**) | 봇, 수십 초 |
+
+- **티커 인자가 바꾸는 것**: [종목] 절만이 아니다 — 본 실행에 티커를 넣으면 그 종목이 [모멘텀]·[스트레치]·
+  [실적발표 14일 내] 와 빌드업 기록(`stretched_n`)에도 섞인다. 지역·섹터 숫자는 ACWI 달력 고정이라 안 바뀐다(§fetch).
+  그래서 `--tickers-only` 가 그 몫([종목 모멘텀]·[종목 스트레치]·[종목 실적발표 14일 내])을 따로 찍는다.
+  `--no-screen` 으로는 안 된다 — 그룹 ETF 를 다 받고 빌드업을 같은 날짜로 덮어쓴다.
+- 🔴 `--tickers-only` 는 **빌드업을 쓰지 않는다.** 같은 날 본 실행과 병합되며 `top_group`·`stretched_n` 을 덮어쓰기 때문이다.
+- 결과 파일은 처음에 `아직 도는 중` 한 줄로 만들고, 끝나면 통째로 바꿔치기한다. 실패하면 `실패:` 줄을 덧붙인다.
+  봇은 이 두 표시로 '못 받음'을 판단하고 기다리지 않는다.
+- 🔴 **결과 파일 내용을 체인 로그에 옮기지 않는다.** 체결추적 청산 후보·백테스트 캐시 경고·paper score 에 🔴 가 있어
+  감시견이 실패로 센다(겪은 함정 '되먹임'). 체인 로그에는 `[시장봇 사전계산] <이름> rc=… N초 M줄` 만 남긴다.
+- 봇의 `--allowedTools` 에서 Bash 는 `--tickers-only` 하나뿐이다. 인자 없는 본 실행을 봇이 다시 부르지 못하게.
+- 🔴 **2026-12-23 부터 빌드업 `stretched_n` 은 뉴스 종목을 뺀 값이다**(본 실행에 티커를 안 넘긴다). 그 전후 추세를 이어 읽지 않는다.
+- 봇은 남은 예산(860 − 경과초)으로 상한을 걸고, 재시도는 150초 이상 남았을 때만. market 이 520초를 넘기면 news 는 건너뛴다.
+- lseg·research 의 seen 은 시작 전에 사본을 떠 두고, 시장데이터 파일이 안 생기면 되돌린다(새 발행물이 다음 실행에 다시 나오게).

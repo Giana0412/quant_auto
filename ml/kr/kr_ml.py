@@ -14,11 +14,15 @@
 
 ── 자료 ────────────────────────────────────────────────────────────────────
 일별    KRX 날짜별 전 종목 cap·ohlcv (kr/krx_daily.py, 2002-01-02 ~ 2015-03-31, market=ALL — 그날 상장된 종목 전부라
-        폐지 종목이 자연히 들어간다). 수익 = 등락률/100 (KRX 기준가 대비 — 분할·증자 권리락을 반영한 수정 수익).
+        폐지 종목이 자연히 들어간다). 수익 = 등락률/100 (KRX 기준가 대비 — 분할·감자·증자 권리락을 반영한 수정 수익).
+        🔴 현금배당은 반영되지 않는다 → 이 연구의 수익은 **가격수익**(배당 제외)이다(한계).
+        달력 = KOSPI 지수 거래일(krx_daily calendar.txt). 일별 파일이 달력과 하나라도 어긋나면 패널을 만들지 않는다.
         수정가격 지수 P = 종목 생애 안에서 (1+r) 누적곱. 원종가 = 종가(최소가격 판정), 시총 = KRX 시가총액(정확, 그날 값).
-        생애 = 종목이 처음·마지막으로 표에 나온 거래일 사이. 거래량 0 인 날은 '거래 안 됨'.
-시장    결정일마다 pykrx get_market_ticker_list(KOSPI·KOSDAQ) — 그 목록에 있는 종목만(KONEX·ETF·ETN 제외).
-보통주  종목코드 끝자리 0 (우선주 제외). 스팩: 이름(pykrx get_market_ticker_name)에 스팩·SPAC·기업인수목적 → 제외(이름을 못 찾으면 포함).
+        생애 = 종목이 처음·마지막으로 표에 나온 거래일 사이. 표에서 20 세션 넘게 빠졌다 다시 나오면 종목코드 재사용으로 보고
+        생애를 끊어 다른 종목으로 다룬다. 거래 여부 = cap 표의 거래량(int64) > 0.
+시장    결정일마다 pykrx get_market_ticker_and_name(그날, KOSPI·KOSDAQ) — 그날 목록에 있는 종목만(KONEX·ETF·ETN 제외).
+        목록이 비정상으로 작으면(KOSPI < 400 또는 KOSDAQ < 600) 오류로 멈춘다(pykrx 가 오류를 빈 표로 삼킨다).
+보통주  종목코드 끝자리 0 (우선주 제외). 스팩: 그날 이름에 스팩·SPAC·기업인수목적 → 제외.
 결정일  월 마지막 거래일, 2004-01 ~ 2014-12 (132회). 보유 = 다음 거래일 ~ 다음 결정일(마지막은 2015-01-30).
 
 ── 적격 (결정일 t 기준, 전부 t 까지 정보) — KR-1 규칙, 시총만 정확 값 ────────────────────────
@@ -44,10 +48,12 @@ HIGH52  피처 HIGH52 원값 그대로(학습 없음) — KR-1 후속 (b).
 
 ── 포트폴리오·비용 (KR-1 과 같음) ──────────────────────────────────────────────
 · 롱온리 상위 5분위 동일가중 vs **적격 전체 동일가중(EW)**. Q5−Q1 롱숏은 서술용(총수익).
+  5분위 경계의 동점은 고정 시드(0) 무작위 순서로 가른다(HIGH52 = 1.0 동점이 코드 순서로 갈리지 않게).
 · 월중 표류, 결정일 종가 체결. 비용(포트폴리오와 EW 모두): 매수·매도 각 10bp + 매도분 거래세 0.30%(2019-06 전 세율).
   첫 진입은 현금에서(매수만). 월 수익 = 다음 달 일수익 누적곱이라 월 단위 표류 계산이 일 단위와 같다.
-· 보유 중 생애가 끝난 종목(폐지·합병)의 이후 수익은 0(그 가치로 현금). 민감도: 보유 월 안에 생애가 끝난 종목은 −100%
-  (폐지 사유가 없어 합병까지 포함 — 보수적).
+· 처분: 다음 결정일 이후 첫 거래일에 판다 — 결정일에 거래정지면 거래가 재개되는 날(정리매매 포함)까지 수익을 이어 곱해
+  그 달 수익에 넣는다. 그 전에 생애가 끝나면(폐지·합병) 마지막 날 가치로 현금.
+  민감도: 다음 결정일 이후 한 번도 거래되지 않고 생애가 끝난 보유 종목(정지 → 폐지, 합병 포함 — 보수적)은 −100%.
 
 ── 판정 (사전 규칙) ────────────────────────────────────────────────────────
 1차      월간 순초과수익 (Q5_net − EW_net) 평균, Newey–West t (Bartlett, lag = floor(4(n/100)^(2/9))), 양측 p.
@@ -55,7 +61,7 @@ HIGH52  피처 HIGH52 원값 그대로(학습 없음) — KR-1 후속 (b).
          평균 순초과가 모두 양수 **그리고** 상폐 −100% 민감도에서도 평균이 양수.
 서술     예측과 다음 달 수익의 월 순위 IC(평균·NW t), Q5−Q1 총, 월 교체, LGBM−Ridge 순초과 차(NW t) — 판정에 안 쓴다.
 점검     심은 신호(다음 달 수익 자체를 점수로) — 크게 이겨야 정상. 미래 차단: t 뒤 자료를 바꿔도 t 피처·적격 불변(테스트).
-         확장창: 학습 행의 라벨 기간이 시험 연도 시작 전에 끝나는지(테스트).
+         확장창: 학습 행의 라벨 기간이 시험 연도 시작 전에 끝나는지(테스트). 패널은 결정 132회·결정당 적격 ≥ 300 이어야 한다.
 장부     research.registry, study = "kr-ml", 3줄(LGBM·Ridge·HIGH52). 판정 실행은 코랩에서 한 번 — 결과 JSON 을 받아 맥에서
          `log` 명령으로 장부에 적는다. 결과를 본 뒤 피처·모델·구간을 바꾸면 새 연구다.
 
@@ -91,6 +97,7 @@ BAND = (101, 1000)
 MIN_PRICE, MIN_HIST, MIN_TRADED = 1000, 252, 0.8
 N_Q, BPS, TAX = 5, 10.0, 0.0030
 VAL_MONTHS = 12
+MIN_ELIGIBLE = 300
 FEATURES = ["REV1", "MOM3", "MOM6_1", "MOM12_1", "HIGH52", "VOL1", "VOL3", "MAXRET", "ILLIQ",
             "TURN1", "TURN_CHG", "SIZE", "BETA", "LOGPRICE"]
 MODELS = ["LGBM", "Ridge", "HIGH52"]
@@ -143,36 +150,64 @@ def holm(p) -> np.ndarray:
 
 # ── 패널 만들기 (맥, 일별 캐시 필요) ───────────────────────────────────────────
 
-def load_daily(root: Path | None = None) -> dict:
-    """krx_daily 캐시 → 세션 × 종목 행렬. 휴장일(파일 없음)은 달력에 없다."""
+REUSE_GAP = 20
+
+
+def split_reuse(present: np.ndarray, gap: int = REUSE_GAP) -> list[tuple[int, int]]:
+    """한 종목코드의 출현(세션 bool) → 생애 구간 [(첫, 끝), …]. gap 세션 넘게 빠지면 끊는다(코드 재사용)."""
+    idx = np.flatnonzero(present)
+    if not len(idx):
+        return []
+    br = np.flatnonzero(np.diff(idx) > gap + 1)
+    starts = np.r_[idx[0], idx[br + 1]]
+    ends = np.r_[idx[br], idx[-1]]
+    return list(zip(starts.tolist(), ends.tolist()))
+
+
+def load_daily(root: Path | None = None, cal_days: list[str] | None = None) -> dict:
+    """krx_daily 캐시 → 세션 × 종목 행렬. 🔴 달력(KOSPI 지수 거래일)과 cap·ohlcv 파일이 정확히 맞아야 한다."""
     from kr.krx_daily import ROOT
     root = Path(root or ROOT)
-    files = sorted((root / "ohlcv").glob("*.parquet"))
-    cal = pd.DatetimeIndex([pd.Timestamp(p.stem) for p in files])
-    o = {pd.Timestamp(p.stem): pd.read_parquet(p) for p in files}
-    c = {d: pd.read_parquet(root / "cap" / f"{d:%Y%m%d}.parquet") for d in cal}
-    tick = sorted(set().union(*[set(x.index) for x in o.values()]))
+    if cal_days is None:
+        cal_days = (root / "calendar.txt").read_text().split()
+    cal_days = sorted(cal_days)
+    have_o = {p.stem for p in (root / "ohlcv").glob("*.parquet")}
+    have_c = {p.stem for p in (root / "cap").glob("*.parquet")}
+    want = set(cal_days)
+    if have_o != want or have_c != want:
+        raise RuntimeError(f"일별 파일이 달력과 다르다: ohlcv 빠짐 {len(want - have_o)}·밖 {len(have_o - want)}, "
+                           f"cap 빠짐 {len(want - have_c)}·밖 {len(have_c - want)} — krx_daily verify 후 fetch")
+    cal = pd.DatetimeIndex([pd.Timestamp(d) for d in cal_days])
+    o = {d: pd.read_parquet(root / "ohlcv" / f"{d}.parquet") for d in cal_days}
+    c = {d: pd.read_parquet(root / "cap" / f"{d}.parquet") for d in cal_days}
+    codes = sorted(set().union(*[set(x.index) for x in o.values()]))
 
     def mat(src, col):
-        return pd.DataFrame({d: src[d][col] for d in cal}).T.reindex(columns=tick).reindex(cal)
-    close = mat(o, "종가").astype(float)
-    ret = mat(o, "등락률").astype(float) / 100.0
-    vol = mat(o, "거래량").astype(float)
-    val = mat(o, "거래대금").astype(float)
-    cap = mat(c, "시가총액").astype(float)
-    life_df = close.notna()
-    pos = np.arange(len(cal))[:, None]
-    fi = np.where(life_df.any(), life_df.to_numpy().argmax(axis=0), len(cal))
-    la = np.where(life_df.any(), len(cal) - 1 - life_df.to_numpy()[::-1].argmax(axis=0), -1)
+        return pd.DataFrame({d: src[d][col] for d in cal_days}).T.reindex(columns=codes).to_numpy(float)
+    close, ret = mat(o, "종가"), mat(o, "등락률") / 100.0
+    val, cap, vol = mat(o, "거래대금"), mat(c, "시가총액"), mat(c, "거래량")
+    present = ~np.isnan(close)
+    cols, names = [], []
+    for j, code in enumerate(codes):                                   # 코드 재사용: 생애 구간마다 별도 열
+        for k, (a, b) in enumerate(split_reuse(present[:, j])):
+            cols.append((j, a, b))
+            names.append(code if k == 0 else f"{code}#{k + 1}")
+    n_t = len(cal)
+    J = np.array([x[0] for x in cols])
+    fi = np.array([x[1] for x in cols])
+    la = np.array([x[2] for x in cols])
+    pos = np.arange(n_t)[:, None]
     life = (pos >= fi[None, :]) & (pos <= la[None, :])
-    traded = (vol.fillna(0).to_numpy() > 0) & life
-    r = np.where(life & (close.fillna(0).to_numpy() > 0), ret.to_numpy(), np.nan)
-    r[fi[fi < len(cal)], np.flatnonzero(fi < len(cal))] = np.nan        # 생애 첫날 수익은 모른다
-    P = np.exp(np.nancumsum(np.log1p(np.nan_to_num(r, nan=0.0)), axis=0))
-    P = np.where(life, P, np.nan)
-    return dict(cal=cal, tick=np.array(tick), C=np.where(life, close.to_numpy(), np.nan), R=r, P=P,
-                V=np.where(life, val.to_numpy(), np.nan), CAP=np.where(life, cap.to_numpy(), np.nan),
-                T=traded, life=life, fi=fi, la=la)
+
+    def pick(m):
+        return np.where(life, m[:, J], np.nan)
+    C, R, V, CAP, VOL = pick(close), pick(ret), pick(val), pick(cap), pick(vol)
+    traded = life & (np.nan_to_num(VOL) > 0)
+    R = np.where(life & (np.nan_to_num(C) > 0), R, np.nan)
+    R[fi, np.arange(len(fi))] = np.nan                                  # 생애 첫날 수익은 모른다
+    P = np.where(life, np.exp(np.nancumsum(np.log1p(np.nan_to_num(R, nan=0.0)), axis=0)), np.nan)
+    return dict(cal=cal, tick=np.array(names), C=C, R=R, P=P, V=V, CAP=CAP, T=traded, life=life, fi=fi, la=la,
+                n_reuse=sum(1 for n in names if "#" in n))
 
 
 def decision_idx(cal: pd.DatetimeIndex, first=FIRST_DEC, last=LAST_DEC) -> np.ndarray:
@@ -232,41 +267,49 @@ def eligible_at(D: dict, t: int, member: np.ndarray) -> np.ndarray:
 
 
 def next_returns(D: dict, t: int, t_next: int) -> tuple[np.ndarray, np.ndarray]:
-    """보유 월 (t, t_next] 총수익. 생애 밖 수익 0(현금). 민감도: 그 월 안에 생애가 끝나면 −100%."""
-    r = np.nan_to_num(D["R"][t + 1:t_next + 1], nan=0.0)
-    g = np.prod(1 + r, axis=0) - 1
-    ended = (D["la"] >= t) & (D["la"] < t_next)
+    """보유 (t, exit] 총수익. exit = t_next 이후 첫 거래일(생애 안). 거래 없이 생애가 끝나면 exit = 마지막 날(이후 현금).
+    민감도: t_next 이후 한 번도 거래되지 않고 자료 끝 전에 생애가 끝난 종목은 −100%."""
+    T, la = D["T"], D["la"]
+    n_t = T.shape[0]
+    fut = T[t_next:]
+    has = fut.any(axis=0)
+    first = np.where(has, t_next + fut.argmax(axis=0), n_t)
+    traded_again = has & (first <= la)
+    exit_ = np.where(traded_again, first, np.minimum(la, n_t - 1))
+    exit_ = np.maximum(exit_, t)
+    if "_cum" not in D:                                                 # 누적 로그수익 — 한 번만 만든다
+        R = np.nan_to_num(D["R"], nan=0.0)
+        D["_cum"] = np.vstack([np.zeros((1, R.shape[1])), np.cumsum(np.log1p(np.maximum(R, -0.999999)), axis=0)])
+    cum = D["_cum"]
+    j = np.arange(cum.shape[1])
+    g = np.exp(cum[exit_ + 1, j] - cum[t + 1, j]) - 1
+    ended = ~traded_again & (la < n_t - 1)
     return g, np.where(ended, -1.0, g)
 
 
 def members(dates: pd.DatetimeIndex, tick: np.ndarray) -> dict:
-    """결정일마다 KOSPI·KOSDAQ 보통주·스팩 아님 여부 (캐시: runs/krx_daily/members/)."""
-    from pykrx import stock
+    """결정일마다 KOSPI·KOSDAQ 보통주·스팩 아님 여부 (캐시: runs/krx_daily/members/<날>.json = {코드: [시장, 이름]})."""
+    from pykrx.website.krx.market.wrap import get_market_ticker_and_name
     from kr.krx_daily import ROOT
     from kr.loader import _retry
     out_dir = ROOT / "members"
     out_dir.mkdir(parents=True, exist_ok=True)
-    name_path = ROOT / "names.json"
-    names = json.loads(name_path.read_text()) if name_path.exists() else {}
+    base = np.array([t.split("#")[0] for t in tick])
     res = {}
     for d in dates:
         p = out_dir / f"{d:%Y%m%d}.json"
         if p.exists():
-            lst = json.loads(p.read_text())
+            m = json.loads(p.read_text())
         else:
             ymd = f"{d:%Y%m%d}"
-            lst = sorted(set(_retry(lambda: stock.get_market_ticker_list(ymd, market="KOSPI")))
-                         | set(_retry(lambda: stock.get_market_ticker_list(ymd, market="KOSDAQ"))))
-            p.write_text(json.dumps(lst))
-        for c in lst:
-            if c not in names:
-                try:
-                    names[c] = _retry(lambda: stock.get_market_ticker_name(c)) or ""
-                except Exception:
-                    names[c] = ""
-        s = set(lst)
-        res[d] = np.array([(c in s) and c.endswith("0") and not _SPAC.search(str(names.get(c, ""))) for c in tick])
-    name_path.write_text(json.dumps(names, ensure_ascii=False))
+            m = {}
+            for mk, lo in (("KOSPI", 400), ("KOSDAQ", 600)):
+                ser = _retry(lambda: get_market_ticker_and_name(ymd, mk))
+                if ser is None or len(ser) < lo:
+                    raise RuntimeError(f"{ymd} {mk} 목록 {0 if ser is None else len(ser)}개 — 비정상(오류를 빈 표로 삼켰을 수 있다)")
+                m.update({str(k): [mk, str(v)] for k, v in ser.items()})
+            p.write_text(json.dumps(m, ensure_ascii=False))
+        res[d] = np.array([(c in m) and c.endswith("0") and not _SPAC.search(m[c][1]) for c in base])
     return res
 
 
@@ -289,7 +332,12 @@ def build_panel(D: dict | None = None, member_fn=members) -> pd.DataFrame:
         df["ret_next"] = g[idx]
         df["ret_next_dl"] = gdl[idx]
         rows.append(df)
-    return pd.concat(rows, ignore_index=True)
+    panel = pd.concat(rows, ignore_index=True)
+    n_dec = panel["date"].nunique()
+    n_min = int(panel.groupby("date").size().min())
+    if n_dec != len(tix) or n_min < MIN_ELIGIBLE:
+        raise RuntimeError(f"패널 이상: 결정 {n_dec}/{len(tix)}, 결정당 적격 최소 {n_min} (하한 {MIN_ELIGIBLE})")
+    return panel
 
 
 # ── 평가 (패널만 있으면 된다 — 코랩) ───────────────────────────────────────────
@@ -355,14 +403,16 @@ def scores(panel: pd.DataFrame, verbose: bool = True) -> tuple[pd.DataFrame, dic
     return out, info
 
 
-def top_q(score: np.ndarray, q: int = N_Q, top: bool = True) -> np.ndarray:
+def top_q(score: np.ndarray, q: int = N_Q, top: bool = True, seed: int = 0) -> np.ndarray:
+    """상위(또는 하위) 1/q 동일가중. 동점은 고정 시드 무작위 순서로 가른다."""
     w = np.zeros(len(score))
     idx = np.flatnonzero(np.isfinite(score))
     if len(idx) < q:
         return w
-    r = pd.Series(score[idx]).rank(method="first").to_numpy()
+    tie = np.random.default_rng(seed).permutation(len(idx))
+    order = np.lexsort((tie, score[idx]))                              # 점수 오름차순, 동점은 tie 순
     k = len(idx) // q
-    pick = idx[r > len(idx) - k] if top else idx[r <= k]
+    pick = idx[order[-k:]] if top else idx[order[:k]]
     w[pick] = 1.0 / len(pick)
     return w
 
@@ -424,7 +474,9 @@ def evaluate(panel: pd.DataFrame, verbose: bool = True) -> dict:
         r["passed"] = bool(h < 0.05 and r["h1"] > 0 and r["h2"] > 0 and r["ex_dl"] > 0)
     pl = res["PLANT"][:, 1] - ew[:, 1]
     diff = (res["LGBM"][:, 1] - res["Ridge"][:, 1])
-    out = dict(study=STUDY, n_months=len(dates), first=str(dd[0].date()), last=str(dd[-1].date()),
+    import lightgbm
+    versions = dict(lightgbm=lightgbm.__version__, numpy=np.__version__, pandas=pd.__version__)
+    out = dict(study=STUDY, versions=versions, n_months=len(dates), first=str(dd[0].date()), last=str(dd[-1].date()),
                n_rows=int(len(S)), n_eligible_mean=float(S.groupby("date").size().mean()),
                ew_net=float(ew[:, 1].mean()), ew_gross=float(ew[:, 0].mean()),
                plant_ex=float(pl.mean()), plant_t=nw_t(pl)[0],
@@ -470,9 +522,17 @@ def main(argv=None):
         t0 = time.time()
         p = build_panel()
         p.to_parquet(out)
+        import hashlib
+        h = hashlib.sha256(out.read_bytes()).hexdigest()
+        out.with_suffix(".sha256").write_text(h + "\n")
+        print(f"sha256 {h}")
         print(f"패널 {out} · 행 {len(p):,} · 결정 {p['date'].nunique()} · 결정당 적격 {p.groupby('date').size().min()}~"
               f"{p.groupby('date').size().max()} · {time.time() - t0:.0f}초 (수익 통계는 내지 않는다)")
     elif a[:1] == ["run"]:
+        res = RUNS / "kr_ml_result.json"
+        if res.exists():
+            print(f"이미 판정 결과가 있다({res}) — 판정 실행은 한 번이다. 다시 돌리지 않는다.")
+            return 1
         o = evaluate(pd.read_parquet(out))
         (RUNS / "kr_ml_result.json").write_text(json.dumps(o, ensure_ascii=False, indent=1, default=str))
         (RUNS / "kr_ml.txt").write_text(report(o) + "\n")

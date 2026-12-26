@@ -93,8 +93,73 @@ def test_simulate_costs():
     assert out[1, 1] == pytest.approx((1 - 2 * 10e-4 - 0.003) * 1.0 - 1)
 
 
-@pytest.mark.slow
-def test_planted_signal_wins_end_to_end():
+def test_next_returns_halt_then_delist():
+    """보유 중 거래정지 → 몇 달 뒤 폐지: 정지 전 가격에 판 것으로 치지 않는다."""
+    D = synth()
+    j, t, tn = 30, 1000, 1021
+    D["T"][t + 5:, j] = False                                          # t+5 부터 거래 없음
+    D["la"][j] = 1100                                                  # 1100 에 폐지
+    D["life"][1101:, j] = False
+    D["R"][t + 5:1101, j] = 0.0
+    D["R"][1101:, j] = np.nan
+    g, gdl = M.next_returns(D, t, tn)
+    assert gdl[j] == -1.0                                              # 다시 거래 안 되고 폐지 → 민감도 −100%
+    D["T"][1090, j] = True                                             # 정리매매 하루가 있으면 그날 판다
+    D["R"][1090, j] = -0.8
+    D.pop("_cum", None)
+    g2, gdl2 = M.next_returns(D, t, tn)
+    assert gdl2[j] == g2[j] and g2[j] < -0.7
+
+
+def test_next_returns_normal_and_boundary():
+    D = synth()
+    t, tn = 1000, 1021
+    g, _ = M.next_returns(D, t, tn)
+    j = int(np.flatnonzero(D["T"][tn] & (D["fi"] < t))[0])
+    want = np.prod(1 + np.nan_to_num(D["R"][t + 1:tn + 1, j])) - 1
+    assert g[j] == pytest.approx(want)
+
+
+def test_top_q_ties_not_by_order():
+    s = np.r_[np.ones(50), np.linspace(0, 0.9, 50)]                   # 동점 50개가 경계를 넘는다(k = 20)
+    w = M.top_q(s)
+    assert (w > 0).sum() == 20 and (w[:50] > 0).sum() == 20
+    picked = np.flatnonzero(w)
+    assert not np.array_equal(picked, np.arange(30, 50))              # 코드(위치) 순서로 고르지 않는다
+    assert np.array_equal(M.top_q(s), w)                              # 시드 고정 — 재현
+
+
+def test_split_reuse():
+    pres = np.zeros(200, bool)
+    pres[10:50] = True
+    pres[60:80] = True                                                  # 10세션 빈 → 같은 종목(정지 아님, 표 누락 허용)
+    pres[120:150] = True                                                # 40세션 빈 → 재사용
+    assert M.split_reuse(pres) == [(10, 79), (120, 149)]
+
+
+def test_load_daily_calendar_and_reuse(tmp_path):
+    days = [d.strftime("%Y%m%d") for d in pd.bdate_range("2004-01-01", periods=120)]
+    for k in ("ohlcv", "cap"):
+        (tmp_path / k).mkdir()
+    for i, d in enumerate(days):
+        codes = ["000010"] + (["000020"] if i < 30 or i >= 80 else [])  # 000020: 50세션 빠짐 → 재사용
+        o = pd.DataFrame({"시가": 1000, "고가": 1000, "저가": 1000, "종가": 1000 + i, "거래량": 10, "거래대금": 10000,
+                          "등락률": 0.1, "시가총액": 10**9}, index=pd.Index(codes, name="ticker"))
+        c = pd.DataFrame({"종가": 1000 + i, "시가총액": 10**9, "거래량": 10, "거래대금": 10000, "상장주식수": 10**6},
+                         index=pd.Index(codes, name="ticker"))
+        o.to_parquet(tmp_path / "ohlcv" / f"{d}.parquet")
+        c.to_parquet(tmp_path / "cap" / f"{d}.parquet")
+    D = M.load_daily(tmp_path, days)
+    assert list(D["tick"]) == ["000010", "000020", "000020#2"]
+    assert D["fi"][2] == 80 and D["la"][1] == 29
+    assert np.isnan(D["R"][80, 2])                                     # 재상장 첫날 수익은 모른다
+    (tmp_path / "cap" / f"{days[5]}.parquet").unlink()
+    with pytest.raises(RuntimeError):
+        M.load_daily(tmp_path, days)                                   # 달력과 어긋나면 멈춘다
+
+
+def test_planted_signal_wins_end_to_end(monkeypatch):
+    monkeypatch.setattr(M, "MIN_ELIGIBLE", 100)
     D = synth()
     panel = M.build_panel(D, member_fn=_all_members)
     assert panel["date"].nunique() == 132

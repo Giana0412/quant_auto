@@ -9,11 +9,15 @@
   cap    pykrx get_market_cap(date, market="ALL")   종가·시가총액·거래량·거래대금·상장주식수 (비수정)
   ohlcv  pykrx get_market_ohlcv(date, market="ALL") 시가·고가·저가·종가·거래량·거래대금·등락률
 
-저장: <RUNS>/krx_daily/<kind>/<YYYYMMDD>.parquet. 휴장일(빈 표)은 <RUNS>/krx_daily/holidays.txt 에 적는다.
-이미 받은 날은 건너뛰므로 끊겨도 같은 명령으로 이어 받는다.
+달력: KOSPI 지수(1001) 거래일 — pykrx get_index_ohlcv, <RUNS>/krx_daily/calendar.txt 에 고정. 달력의 날만 받는다.
+🔴 pykrx 는 KRX 응답 오류를 삼키고 빈 표를 돌려준다(website/comm/util.py dataframe_empty_handler). 그래서 달력의 날에
+   빈 표·거래량 합 0 인 표가 오면 휴장으로 보지 않고 **실패**로 센다(다음 실행에서 다시 받는다). `verify` 가 달력과 파일을 맞춘다.
+
+저장: <RUNS>/krx_daily/<kind>/<YYYYMMDD>.parquet. 이미 받은 날은 건너뛰므로 끊겨도 같은 명령으로 이어 받는다.
 
 실행 (ml/ 에서, 로그인 불필요 — 2026-12-27 확인):
   headline-sentiment/.venv/bin/python -m kr.krx_daily fetch 2002-01-01 2015-03-31
+  headline-sentiment/.venv/bin/python -m kr.krx_daily verify 2002-01-01 2015-03-31
   headline-sentiment/.venv/bin/python -m kr.krx_daily status
 """
 from __future__ import annotations
@@ -28,7 +32,6 @@ from kr.loader import RUNS, _retry
 
 ROOT = RUNS / "krx_daily"
 KINDS = ("cap", "ohlcv")
-HOLI = ROOT / "holidays.txt"
 
 
 def _fetch_one(kind: str, ymd: str) -> pd.DataFrame:
@@ -37,42 +40,44 @@ def _fetch_one(kind: str, ymd: str) -> pd.DataFrame:
     return _retry(lambda: f(ymd, market="ALL"))
 
 
-def _holidays() -> set[str]:
-    return set(HOLI.read_text().split()) if HOLI.exists() else set()
+def calendar(start: str, end: str) -> list[str]:
+    """KOSPI 지수 거래일 (YYYYMMDD). 한 번 받아 calendar.txt 에 고정한다."""
+    path = ROOT / "calendar.txt"
+    if path.exists():
+        days = path.read_text().split()
+    else:
+        from pykrx import stock
+        idx = _retry(lambda: stock.get_index_ohlcv("20020101", "20150331", "1001"))
+        days = [d.strftime("%Y%m%d") for d in idx.index]
+        if len(days) < 3000:
+            raise RuntimeError(f"지수 달력이 짧다({len(days)}일) — KRX 응답 확인")
+        ROOT.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(days) + "\n")
+    s, e = pd.Timestamp(start).strftime("%Y%m%d"), pd.Timestamp(end).strftime("%Y%m%d")
+    return [d for d in days if s <= d <= e]
 
 
 def fetch(start: str, end: str) -> int:
     # 2026-12-25 부터 KRX 통계 화면이 로그인 없이 열린다 — 12/27 로그인 없이 2008-03-14 하루치(1,952종목) 확인.
     for k in KINDS:
         (ROOT / k).mkdir(parents=True, exist_ok=True)
-    holi = _holidays()
-    days = [d.strftime("%Y%m%d") for d in pd.bdate_range(start, end)]
+    days = calendar(start, end)
     t0, n_new, n_err = time.time(), 0, 0
     for i, ymd in enumerate(days):
-        if ymd in holi:
-            continue
         for kind in KINDS:
             path = ROOT / kind / f"{ymd}.parquet"
             if path.exists():
                 continue
             try:
                 df = _fetch_one(kind, ymd)
+                if df is None or len(df) == 0 or ("거래량" in df.columns and int(df["거래량"].astype("int64").sum()) == 0):
+                    raise ValueError("빈 표 또는 거래량 0 — 달력상 거래일이라 실패로 센다")
             except Exception as e:                       # 하루 실패는 건너뛰고 다음 실행에서 다시 받는다
                 n_err += 1
                 print(f"[krx_daily] {kind} {ymd} 실패: {type(e).__name__}: {str(e)[:120]}", flush=True)
                 if n_err >= 20:
-                    print("[krx_daily] 실패 20건 — 멈춘다(로그인 만료·차단 의심)", flush=True)
+                    print("[krx_daily] 실패 20건 — 멈춘다(차단 의심)", flush=True)
                     return 1
-                continue
-            # 휴장일: 로그인 없는 경로는 빈 표가 아니라 종가·거래량이 모두 0 인 표를 준다(2008-01-01 확인).
-            if df is not None and len(df) and "거래량" in df.columns and int(df["거래량"].sum()) == 0:
-                df = df.iloc[0:0]
-            if df is None or len(df) == 0:
-                if kind == "cap":                        # 휴장일 — 두 표 모두 빈다
-                    with HOLI.open("a") as fh:
-                        fh.write(ymd + "\n")
-                    holi.add(ymd)
-                    break
                 continue
             df.index.name = "ticker"
             df.to_parquet(path)
@@ -83,15 +88,28 @@ def fetch(start: str, end: str) -> int:
     return 0 if n_err == 0 else 2
 
 
+def verify(start: str, end: str) -> int:
+    """달력의 날마다 cap·ohlcv 파일이 다 있고, 달력 밖 파일이 없는지. 빠진 날은 fetch 를 다시 돌리면 채워진다."""
+    days = set(calendar(start, end))
+    bad = 0
+    for kind in KINDS:
+        have = {p.stem for p in (ROOT / kind).glob("*.parquet")}
+        s, e = min(days), max(days)
+        have = {d for d in have if s <= d <= e}
+        miss, extra = sorted(days - have), sorted(have - days)
+        print(f"[{kind}] 달력 {len(days)}일 · 파일 {len(have)} · 빠짐 {len(miss)} {miss[:5]} · 달력 밖 {len(extra)} {extra[:5]}")
+        bad += len(miss) + len(extra)
+    return 0 if bad == 0 else 1
+
+
 def status() -> int:
     """연도별 받은 날 수·종목 수 범위만 찍는다(수익·신호 없음)."""
-    holi = _holidays()
     for kind in KINDS:
         files = sorted((ROOT / kind).glob("*.parquet"))
         by_year: dict[str, list[Path]] = {}
         for p in files:
             by_year.setdefault(p.stem[:4], []).append(p)
-        print(f"[{kind}] 파일 {len(files)}개, 휴장 표시 {len(holi)}일")
+        print(f"[{kind}] 파일 {len(files)}개")
         for y, ps in sorted(by_year.items()):
             n = [len(pd.read_parquet(p, columns=[])) for p in (ps[0], ps[-1])]
             print(f"  {y}: {len(ps)}일  첫날 {ps[0].stem} {n[0]}종목 · 끝날 {ps[-1].stem} {n[1]}종목")
@@ -102,6 +120,8 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["fetch"] and len(a) == 3:
         sys.exit(fetch(a[1], a[2]))
+    if a[:1] == ["verify"] and len(a) == 3:
+        sys.exit(verify(a[1], a[2]))
     if a[:1] == ["status"]:
         sys.exit(status())
     print(__doc__)

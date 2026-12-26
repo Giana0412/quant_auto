@@ -6,8 +6,9 @@
 신호·수익을 계산하지 않는다(DESIGN-KR5.md '자료 받기 전 설계 고정' 규칙을 이 사정으로 '계산 전 설계 고정'으로 좁힌다).
 
 받는 것 (거래일마다, 그날 상장된 KOSPI·KOSDAQ·KONEX 전 종목 → 폐지 종목이 자연히 포함된다):
-  cap    pykrx get_market_cap(date, market="ALL")   종가·시가총액·거래량·거래대금·상장주식수 (비수정)
-  ohlcv  pykrx get_market_ohlcv(date, market="ALL") 시가·고가·저가·종가·거래량·거래대금·등락률
+  ohlcv  pykrx get_market_ohlcv(date, market="ALL") 시가·고가·저가·종가·거래량·거래대금·등락률·시가총액
+  (cap = get_market_cap 은 2002-01 ~ 2005-05 만 받았다. 시가총액·거래량이 ohlcv 와 같아 쓰지 않는다.
+   2026-12-27 KRX 가 연속 요청으로 IP 를 막아(blockError_01) 요청 수를 줄였다 — 간격 QA_KR_SLEEP=2.5 권장.)
 
 달력: KOSPI 지수(1001) 거래일 — pykrx get_index_ohlcv, <RUNS>/krx_daily/calendar.txt 에 고정. 달력의 날만 받는다.
 🔴 pykrx 는 KRX 응답 오류를 삼키고 빈 표를 돌려준다(website/comm/util.py dataframe_empty_handler). 그래서 달력의 날에
@@ -31,7 +32,7 @@ import pandas as pd
 from kr.loader import RUNS, _retry
 
 ROOT = RUNS / "krx_daily"
-KINDS = ("cap", "ohlcv")
+KINDS = ("ohlcv",)            # ohlcv 에 시가총액이 있다(cap 과 같음 확인, 2004-03-15) — 2005-05 이후는 ohlcv 만 받는다(요청 절반)
 
 
 def _fetch_one(kind: str, ymd: str) -> pd.DataFrame:
@@ -62,7 +63,7 @@ def fetch(start: str, end: str) -> int:
     for k in KINDS:
         (ROOT / k).mkdir(parents=True, exist_ok=True)
     days = calendar(start, end)
-    t0, n_new, n_err = time.time(), 0, 0
+    t0, n_new, n_err, streak = time.time(), 0, 0, 0
     for i, ymd in enumerate(days):
         for kind in KINDS:
             path = ROOT / kind / f"{ymd}.parquet"
@@ -74,11 +75,13 @@ def fetch(start: str, end: str) -> int:
                     raise ValueError("빈 표 또는 거래량 0 — 달력상 거래일이라 실패로 센다")
             except Exception as e:                       # 하루 실패는 건너뛰고 다음 실행에서 다시 받는다
                 n_err += 1
+                streak += 1
                 print(f"[krx_daily] {kind} {ymd} 실패: {type(e).__name__}: {str(e)[:120]}", flush=True)
-                if n_err >= 20:
-                    print("[krx_daily] 실패 20건 — 멈춘다(차단 의심)", flush=True)
+                if streak >= 3 or n_err >= 20:
+                    print("[krx_daily] 연속 3건(또는 누적 20건) 실패 — 멈춘다. KRX 차단(blockError)이면 몇 시간 뒤 다시.", flush=True)
                     return 1
                 continue
+            streak = 0
             df.index.name = "ticker"
             df.to_parquet(path)
             n_new += 1

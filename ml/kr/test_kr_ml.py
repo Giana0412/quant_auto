@@ -153,7 +153,7 @@ def test_load_daily_calendar_and_reuse(tmp_path):
     assert list(D["tick"]) == ["000010", "000020", "000020#2"]
     assert D["fi"][2] == 80 and D["la"][1] == 29
     assert np.isnan(D["R"][80, 2])                                     # 재상장 첫날 수익은 모른다
-    (tmp_path / "cap" / f"{days[5]}.parquet").unlink()
+    (tmp_path / "ohlcv" / f"{days[5]}.parquet").unlink()
     with pytest.raises(RuntimeError):
         M.load_daily(tmp_path, days)                                   # 달력과 어긋나면 멈춘다
 

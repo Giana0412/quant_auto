@@ -13,13 +13,13 @@
 이 실행 뒤 이 구간의 월 수익을 본 셈이 된다 — KR-5 는 EAR 한 가지만, 설계를 따로 고정해 시험한다.
 
 ── 자료 ────────────────────────────────────────────────────────────────────
-일별    KRX 날짜별 전 종목 cap·ohlcv (kr/krx_daily.py, 2002-01-02 ~ 2015-03-31, market=ALL — 그날 상장된 종목 전부라
+일별    KRX 날짜별 전 종목 ohlcv (kr/krx_daily.py, 2002-01-02 ~ 2015-03-31, market=ALL — 그날 상장된 종목 전부라
         폐지 종목이 자연히 들어간다). 수익 = 등락률/100 (KRX 기준가 대비 — 분할·감자·증자 권리락을 반영한 수정 수익).
         🔴 현금배당은 반영되지 않는다 → 이 연구의 수익은 **가격수익**(배당 제외)이다(한계).
         달력 = KOSPI 지수 거래일(krx_daily calendar.txt). 일별 파일이 달력과 하나라도 어긋나면 패널을 만들지 않는다.
         수정가격 지수 P = 종목 생애 안에서 (1+r) 누적곱. 원종가 = 종가(최소가격 판정), 시총 = KRX 시가총액(정확, 그날 값).
         생애 = 종목이 처음·마지막으로 표에 나온 거래일 사이. 표에서 20 세션 넘게 빠졌다 다시 나오면 종목코드 재사용으로 보고
-        생애를 끊어 다른 종목으로 다룬다. 거래 여부 = cap 표의 거래량(int64) > 0.
+        생애를 끊어 다른 종목으로 다룬다. 거래 여부 = ohlcv 거래량 ≠ 0 (int32 라 넘치면 음수가 된다), 시총 = ohlcv 시가총액.
 시장    결정일마다 pykrx get_market_ticker_and_name(그날, KOSPI·KOSDAQ) — 그날 목록에 있는 종목만(KONEX·ETF·ETN 제외).
         목록이 비정상으로 작으면(KOSPI < 400 또는 KOSDAQ < 600) 오류로 멈춘다(pykrx 가 오류를 빈 표로 삼킨다).
 보통주  종목코드 끝자리 0 (우선주 제외). 스팩: 그날 이름에 스팩·SPAC·기업인수목적 → 제외.
@@ -172,20 +172,18 @@ def load_daily(root: Path | None = None, cal_days: list[str] | None = None) -> d
         cal_days = (root / "calendar.txt").read_text().split()
     cal_days = sorted(cal_days)
     have_o = {p.stem for p in (root / "ohlcv").glob("*.parquet")}
-    have_c = {p.stem for p in (root / "cap").glob("*.parquet")}
     want = set(cal_days)
-    if have_o != want or have_c != want:
-        raise RuntimeError(f"일별 파일이 달력과 다르다: ohlcv 빠짐 {len(want - have_o)}·밖 {len(have_o - want)}, "
-                           f"cap 빠짐 {len(want - have_c)}·밖 {len(have_c - want)} — krx_daily verify 후 fetch")
+    if have_o != want:
+        raise RuntimeError(f"일별 파일이 달력과 다르다: ohlcv 빠짐 {len(want - have_o)}·밖 {len(have_o - want)} "
+                           "— krx_daily verify 후 fetch")
     cal = pd.DatetimeIndex([pd.Timestamp(d) for d in cal_days])
     o = {d: pd.read_parquet(root / "ohlcv" / f"{d}.parquet") for d in cal_days}
-    c = {d: pd.read_parquet(root / "cap" / f"{d}.parquet") for d in cal_days}
     codes = sorted(set().union(*[set(x.index) for x in o.values()]))
 
     def mat(src, col):
         return pd.DataFrame({d: src[d][col] for d in cal_days}).T.reindex(columns=codes).to_numpy(float)
     close, ret = mat(o, "종가"), mat(o, "등락률") / 100.0
-    val, cap, vol = mat(o, "거래대금"), mat(c, "시가총액"), mat(c, "거래량")
+    val, cap, vol = mat(o, "거래대금"), mat(o, "시가총액"), mat(o, "거래량")
     present = ~np.isnan(close)
     cols, names = [], []
     for j, code in enumerate(codes):                                   # 코드 재사용: 생애 구간마다 별도 열
@@ -202,7 +200,7 @@ def load_daily(root: Path | None = None, cal_days: list[str] | None = None) -> d
     def pick(m):
         return np.where(life, m[:, J], np.nan)
     C, R, V, CAP, VOL = pick(close), pick(ret), pick(val), pick(cap), pick(vol)
-    traded = life & (np.nan_to_num(VOL) > 0)
+    traded = life & (np.nan_to_num(VOL) != 0)                          # int32 넘침이면 음수 — 0 이 아니면 거래
     R = np.where(life & (np.nan_to_num(C) > 0), R, np.nan)
     R[fi, np.arange(len(fi))] = np.nan                                  # 생애 첫날 수익은 모른다
     P = np.where(life, np.exp(np.nancumsum(np.log1p(np.nan_to_num(R, nan=0.0)), axis=0)), np.nan)

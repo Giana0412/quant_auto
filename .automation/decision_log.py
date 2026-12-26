@@ -122,7 +122,8 @@ def cmd_brief(a):
     line = f"미해결 질문 {len(qs)}건"
     if od:
         worst = max(od, key=lambda r: overdue(r, today))
-        line += f" · 🔴 {worst['id']} 기한 {overdue(worst, today)}일 지남"
+        # 🔴 를 쓰지 않는다 — 이 줄은 건강검진이 일별 로그에 옮기고, 건강검진은 로그의 🔴 를 센다(겪은 함정 '되먹임').
+        line += f" · 기한 넘김 {worst['id']} {overdue(worst, today)}일"
     noowner = [r for r in qs if not r.get("owner")]
     if noowner:
         line += f" · 담당 미정 {len(noowner)}건"

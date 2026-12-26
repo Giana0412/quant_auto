@@ -12,7 +12,7 @@
 저장: <RUNS>/krx_daily/<kind>/<YYYYMMDD>.parquet. 휴장일(빈 표)은 <RUNS>/krx_daily/holidays.txt 에 적는다.
 이미 받은 날은 건너뛰므로 끊겨도 같은 명령으로 이어 받는다.
 
-실행 (ml/ 에서, 자격증명은 환경변수로만 — 출력·저장하지 않는다):
+실행 (ml/ 에서, 로그인 불필요 — 2026-12-27 확인):
   headline-sentiment/.venv/bin/python -m kr.krx_daily fetch 2002-01-01 2015-03-31
   headline-sentiment/.venv/bin/python -m kr.krx_daily status
 """
@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from kr.loader import RUNS, _need_krx, _retry
+from kr.loader import RUNS, _retry
 
 ROOT = RUNS / "krx_daily"
 KINDS = ("cap", "ohlcv")
@@ -42,7 +42,7 @@ def _holidays() -> set[str]:
 
 
 def fetch(start: str, end: str) -> int:
-    _need_krx("krx_daily.fetch")
+    # 2026-12-25 부터 KRX 통계 화면이 로그인 없이 열린다 — 12/27 로그인 없이 2008-03-14 하루치(1,952종목) 확인.
     for k in KINDS:
         (ROOT / k).mkdir(parents=True, exist_ok=True)
     holi = _holidays()
@@ -64,6 +64,9 @@ def fetch(start: str, end: str) -> int:
                     print("[krx_daily] 실패 20건 — 멈춘다(로그인 만료·차단 의심)", flush=True)
                     return 1
                 continue
+            # 휴장일: 로그인 없는 경로는 빈 표가 아니라 종가·거래량이 모두 0 인 표를 준다(2008-01-01 확인).
+            if df is not None and len(df) and "거래량" in df.columns and int(df["거래량"].sum()) == 0:
+                df = df.iloc[0:0]
             if df is None or len(df) == 0:
                 if kind == "cap":                        # 휴장일 — 두 표 모두 빈다
                     with HOLI.open("a") as fh:

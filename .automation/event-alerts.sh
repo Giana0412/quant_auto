@@ -9,7 +9,7 @@ set -euo pipefail
 
 VAULT_DIR="${VAULT_DIR:-$HOME/orca/projects/quant_auto}"
 LOG_DIR="$VAULT_DIR/.automation/logs"
-LOG_FILE="$LOG_DIR/$(date +%Y%m%d).log"
+LOG_FILE="$LOG_DIR/$(TZ=Asia/Seoul date +%Y%m%d).log"   # 한국 날짜 — 감시견·발송 확인이 한국 날짜 로그를 본다
 
 mkdir -p "$LOG_DIR"
 cd "$VAULT_DIR"
@@ -22,7 +22,7 @@ fi
 
 # 월요일엔 관제 사이트에서 지표 일정을 다시 긁고 .ics 를 새로 만든다.
 # 매일 할 이유가 없다 — 발표 일정은 주 단위로도 거의 안 바뀐다.
-if [ "$(date +%u)" = "1" ]; then
+if [ "$(TZ=Asia/Seoul date +%u)" = "1" ]; then   # 한국 월요일
   {
     echo "=== $(date '+%Y-%m-%d %H:%M:%S') [이벤트알림] 주간 지표 일정 갱신 ==="
     .automation/.venv/bin/python .automation/econ_calendar.py --merge

@@ -8,13 +8,14 @@
   존재 이유가 **체인이 통째로 안 돌았을 때 알리는 것**이라 체인 안에 넣으면
   의미가 없다. 체인이 죽으면 같이 죽는다.
 
-  14:00 KST — 체인(06:00, 백업 07:30)이 끝나고도 한참 뒤다. 평소 체인은 10분이면
+  한국 시각 14:00 — 체인(06:00, 백업 07:30)이 끝나고도 한참 뒤다. launchd 는 현지 시각만 알아서
+  매시 00·30분에 `--scheduled` 로 부르고, 스크립트가 한국 14:00 뒤 하루 한 번만 돈다(맥 시간대와 무관). 평소 체인은 10분이면
   끝난다. 노트북이 꺼져 있었으면 launchd 가 깨어날 때 체인과 이 잡을 한꺼번에
   띄우는데, 그 경쟁 조건은 스크립트 쪽에서 락 확인 + 10분 간격 3회 재시도로
   막는다 (§chain-watchdog.sh).
 
   설치:
-    cp .automation/launchd/com.giana.chain-watchdog.plist ~/Library/LaunchAgents/
+    sed "s#__HOME__#$HOME#g" .automation/launchd/com.giana.chain-watchdog.plist > ~/Library/LaunchAgents/com.giana.chain-watchdog.plist
     launchctl unload ~/Library/LaunchAgents/com.giana.chain-watchdog.plist 2>/dev/null
     launchctl load  ~/Library/LaunchAgents/com.giana.chain-watchdog.plist
   확인:
@@ -34,6 +35,7 @@
 	<array>
 		<string>/bin/bash</string>
 		<string>__HOME__/orca/projects/quant_auto/.automation/chain-watchdog.sh</string>
+		<string>--scheduled</string>
 	</array>
 	<key>StandardErrorPath</key>
 	<string>__HOME__/orca/projects/quant_auto/.automation/logs/chain-watchdog-launchd.err.log</string>
@@ -42,10 +44,12 @@
 	<key>StartCalendarInterval</key>
 	<array>
 		<dict>
-			<key>Hour</key>
-			<integer>14</integer>
 			<key>Minute</key>
 			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Minute</key>
+			<integer>30</integer>
 		</dict>
 	</array>
 </dict>

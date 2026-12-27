@@ -1,8 +1,8 @@
 #!/bin/bash
 # (원래 저녁 체인이었으나 매매대회 아침 브리핑 용도로 스케줄을 옮겼다 —
 # 이름은 남아 있지만 실제로는 "아침 체인"이다.) 뉴스레터 → 시장 → 결론 → 점검을
-# **순서대로 하나씩** 돌린다. launchd 가 매일 06:00 KST 에 이것 하나만 부른다
-# (com.giana.evening-chain.plist) — 그날 그물이 안 걸리면 07:30 에 백업으로 한 번 더.
+# **순서대로 하나씩** 돌린다. launchd 가 이것 하나만 부르고 한국 시각 06:00 에 돈다
+# (com.giana.evening-chain.plist, §한국 시각) — 그날 그물이 안 걸리면 07:30 에 백업으로 한 번 더.
 # 한국장 개장(09:00) 전에 텔레그램 그룹에 브리핑이 도착하게 하려는 시간이다.
 #
 # ── 왜 하나로 합쳤나 ──────────────────────────────────────────────────────
@@ -64,7 +64,7 @@ fi
 
 VAULT_DIR="${VAULT_DIR:-$HOME/orca/projects/quant_auto}"
 LOG_DIR="$VAULT_DIR/.automation/logs"
-LOG_FILE="$LOG_DIR/$(date +%Y%m%d).log"
+LOG_FILE="$LOG_DIR/$(TZ=Asia/Seoul date +%Y%m%d).log"   # 한국 날짜 — 감시견·발송 확인이 한국 날짜 로그를 본다
 LOCK="$LOG_DIR/.evening-chain.lock"
 
 mkdir -p "$LOG_DIR"
@@ -76,20 +76,37 @@ cd "$VAULT_DIR"
 # 건너뛰고도 ✅), 그 뒤 네트워크가 돌아왔어도 그날은 다시 돌 기회가 없었다.
 # 그래서 시작 전에 네트워크를 **한 번** 보고, 없으면 단계를 돌리지 않고 표시(.net-retry-날짜)만
 # 남긴다. com.giana.chain-retry 가 30분마다 `--retry` 로 불러, 표시가 있을 때만 다시 돈다.
-# 표시 파일에 날짜가 박혀 있어 다음 날엔 저절로 무효다. RETRY_UNTIL(현지 시각, 기본 20시)이
-# 지나면 그날은 포기한다 — 저녁에 나가는 아침 브리핑은 의미가 없다. RETRY_FROM(기본 6시) 전에는 안 돈다.
+# 표시 파일에 날짜가 박혀 있어 다음 날엔 저절로 무효다. RETRY_UNTIL(한국 시각, 기본 20시)이
+# 지나면 그날은 포기한다 — 저녁에 나가는 아침 브리핑은 의미가 없다. RETRY_FROM(한국 기본 6시) 전에는 안 돈다.
 # 이 검사는 timeout·건너뛰기 검사보다 **앞에** 둔다 — 30분마다 깨는 잡이 그 줄들을 하루 48번 쓰지 않게.
 RETRY_MODE=0; [ "${1:-}" = "--retry" ] && RETRY_MODE=1
 RETRY_MARK="$LOG_DIR/.net-retry-$(TZ=Asia/Seoul date +%y%m%d)"
 if [ "$RETRY_MODE" = 1 ]; then
   [ -f "$RETRY_MARK" ] || exit 0          # 오늘 네트워크로 못 돈 적이 없다 — 조용히 끝
   # 새벽엔 다시 돌지 않는다(표시는 남김) — 23시 넘어 깨서 다음 날짜 표시가 생겼을 때 한밤에 브리핑이 나가는 것을 막는다.
-  [ "$((10#$(date +%H)))" -lt "${RETRY_FROM:-6}" ] && exit 0
-  if [ "$((10#$(date +%H)))" -ge "${RETRY_UNTIL:-20}" ]; then
+  [ "$((10#$(TZ=Asia/Seoul date +%H)))" -lt "${RETRY_FROM:-6}" ] && exit 0
+  if [ "$((10#$(TZ=Asia/Seoul date +%H)))" -ge "${RETRY_UNTIL:-20}" ]; then
     rm -f "$RETRY_MARK"
     echo "=== $(date '+%Y-%m-%d %H:%M:%S') [저녁체인] ⏸ 재시도 마감(${RETRY_UNTIL:-20}시) — 오늘은 포기 ===" >> "$LOG_FILE"
     exit 0
   fi
+fi
+
+# ── 한국 시각 06:00 · 07:30 (맥 시간대와 무관) ─────────────────────────────
+# 🔴 2026-12 하순: 맥 시간대가 Asia/Dubai(+04)로 바뀌자 launchd 의 06:00 이 한국 11:00 이 됐다.
+# launchd 는 현지 시각만 안다. 그래서 plist 는 매시 00·30분에 `--scheduled` 로 부르고 여기서 한국 시각으로 거른다:
+#   06:00 전 → 조용히 끝 / 06:00~07:29 → 1차 / 07:30 뒤 → 백업. 차수마다 한국 날짜로 하루 한 번(표시 파일).
+# 예전 두 시각(06:00·07:30)과 같은 횟수다 — 늦게 깨면 그때 한 번, 1차가 발송했으면 백업은 아래 '이미 발송' 에서 끝난다.
+# 손으로 부른 실행(`--scheduled` 없음)은 거르지 않는다. 시간대가 30분 단위가 아니면(예: +05:45) 최대 15분 늦다.
+# 이 검사도 timeout·건너뛰기보다 앞 — 하루 48번 깨는 잡이 일별 로그에 줄을 쓰지 않게.
+if [ "${1:-}" = "--scheduled" ]; then
+  KST_HM=$((10#$(TZ=Asia/Seoul date +%H%M)))
+  [ "$KST_HM" -lt 600 ] && exit 0
+  TRY_SLOT=1; [ "$KST_HM" -ge 730 ] && TRY_SLOT=2
+  TRY_MARK="$LOG_DIR/.chain-try-$(TZ=Asia/Seoul date +%y%m%d)-$TRY_SLOT"
+  [ -f "$TRY_MARK" ] && exit 0
+  touch "$TRY_MARK"
+  find "$LOG_DIR" -maxdepth 1 -name '.chain-try-*' -mtime +7 -delete 2>/dev/null || true
 fi
 
 # timeout 은 macOS 기본 명령이 아니다 (homebrew coreutils). 없으면 단계 상한이

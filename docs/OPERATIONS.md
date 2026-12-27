@@ -4,9 +4,10 @@ README 에서 옮겨 온 자세한 운영 내용이다. 무엇이 언제 도는�
 
 ## 매일 도는 것 (단계별 상한·나가는 곳)
 
-launchd 잡 `evening-chain`(이름은 옛날 그대로지만 아침 체인이다)이 **06:00** 에 떠서 아래 단계를
+launchd 잡 `evening-chain`(이름은 옛날 그대로지만 아침 체인이다)이 **한국 시각 06:00** 에 아래 단계를
 **순서대로** 돌린다. **07:30** 에 한 번 더 뜨는데, 그날 이미 브리핑이 나갔으면 바로 끝난다(백업).
-시각은 모두 **맥 시계 기준**이다.
+체인·재시도·감시견은 **한국 시각 기준**이다 — launchd 는 현지 시각만 알아서 매시 00·30분에 `--scheduled` 로 부르고
+스크립트가 한국 시각으로 거른다(맥 시간대를 바꿔도 그대로). 아래 표의 다른 잡과 예약 기상(`pmset repeat`)은 **맥 시계 기준**이다.
 
 | 단계 | 하는 일 | 상한 | 나가는 곳 |
 |---|---|---|---|
@@ -25,13 +26,13 @@ launchd 잡 `evening-chain`(이름은 옛날 그대로지만 아침 체인이다
 | 시각 | 잡 | 하는 일 |
 |---|---|---|
 | 30분마다 | `chain-retry` | 아침 체인이 **네트워크가 없어 시작을 못 한 날**만(`.automation/logs/.net-retry-<날짜>` 표시) 20시까지 다시 돌린다. 표시가 없으면 바로 끝 |
-| 매일 14:00 | `chain-watchdog` | 오늘 체인이 완주했나 확인. 실패한 단계마다 몇 회째(체인 실행일 기준)인지 적고, 3회 이상 이어지면 제목을 키운다. 주간 잡(백테스트·주간 리포트·KR-4)이 8일, 뉴스레터 수집이 4일 넘게 성공 못 했어도 알림. 문제면 🚨 Slack + **Jira 인시던트**, 정상이면 열린 인시던트를 닫는다 |
+| 매일 한국 14:00 | `chain-watchdog` | 오늘 체인이 완주했나 확인. 실패한 단계마다 몇 회째(체인 실행일 기준)인지 적고, 3회 이상 이어지면 제목을 키운다. 주간 잡(백테스트·주간 리포트·KR-4)이 8일, 뉴스레터 수집이 4일 넘게 성공 못 했어도 알림. 문제면 🚨 Slack + **Jira 인시던트**, 정상이면 열린 인시던트를 닫는다 |
 | 매일 06:30 (주 1회만 실행) | `strategy-backtest-weekly` | 로테이션 규칙 백테스트 캐시 갱신. 캐시가 이번 주(KST)에 갱신됐으면 바로 끝 |
 | 매일 09:00 (주 1회만 실행) | `newsletter-weekly-report` | 주간 뉴스레터 리포트. 이번 주(KST)에 끝냈으면 바로 끝(`.automation/logs/.weekly-report-ok`) |
 | 매일 09:00 (주 1회만 실행) | `com.quant_auto.ear_live` | KR-4 EAR 전진 추적 `update` — **개발 클론**에서 돈다(`~/.config/quant_auto/ear_live_weekly.sh`, 기록 `ml/kr/runs/ear_live_cron.log`) |
 
 plist 는 `~/Library/LaunchAgents/com.giana.*.plist`. 저장소에는 템플릿만 있고(`.automation/launchd/`),
-설치는 손으로 `cp` + `launchctl load` 한다. 잡을 따로 두지 않고 체인 하나로 묶은 이유는
+설치는 손으로 `sed "s#__HOME__#$HOME#g"` 로 복사 + `launchctl load` 한다. 잡을 따로 두지 않고 체인 하나로 묶은 이유는
 NOTES 의 "왜 하나로 합쳤나" — 노트북이 자다 깨면 밀린 잡이 한꺼번에 떠서 순서가 사라진다.
 
 ---
@@ -128,8 +129,10 @@ uv pip install --python .venv-ta/bin/python "tradingagents @ git+https://github.
 # /etc/sudoers.d/quant-auto-pmset (0440 root:wheel)
 <user> ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0
 
-sudo pmset repeat wakeorpoweron MTWRFSU 05:55:00   # 체인 5분 전 기상
+sudo pmset repeat wakeorpoweron MTWRFSU 05:55:00   # 체인 5분 전 기상 — 맥 시계 기준이라 한국 06:00 의 5분 전으로 맞춘다
 ```
+
+예약 기상은 맥 시계 기준이다. 시간대를 바꾸면 한국 05:55 에 해당하는 현지 시각으로 다시 건다(두바이 +04 → `00:55:00`).
 
 ### 비밀값
 

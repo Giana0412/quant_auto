@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  아침 체인(evening-chain.sh). 한국 시각 06:00 1차, 07:30 백업.
+
+  launchd 는 현지 시각만 안다 — 맥 시간대가 바뀌면(여행) 06:00 이 한국 11:00 이 된다(2026-12 하순 실제).
+  그래서 매시 00·30분에 `--scheduled` 로 부르고, 스크립트가 한국 시각으로 걸러 차수마다 하루 한 번만 돈다
+  (§evening-chain.sh 한국 시각). 안 돌 시각에는 아무 줄도 쓰지 않고 바로 끝난다.
+
+  설치:
+    sed "s#__HOME__#$HOME#g" .automation/launchd/com.giana.evening-chain.plist > ~/Library/LaunchAgents/com.giana.evening-chain.plist
+    launchctl unload ~/Library/LaunchAgents/com.giana.evening-chain.plist 2>/dev/null
+    launchctl load  ~/Library/LaunchAgents/com.giana.evening-chain.plist
+-->
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>__HOME__/.local/bin:__HOME__/.nvm/versions/node/v20.20.2/bin:/opt/miniconda3/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>Label</key>
+	<string>com.giana.evening-chain</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>__HOME__/orca/projects/quant_auto/.automation/evening-chain.sh</string>
+		<string>--scheduled</string>
+	</array>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/orca/projects/quant_auto/.automation/logs/evening-chain-launchd.err.log</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/orca/projects/quant_auto/.automation/logs/evening-chain-launchd.out.log</string>
+	<key>StartCalendarInterval</key>
+	<array>
+		<dict>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Minute</key>
+			<integer>30</integer>
+		</dict>
+	</array>
+</dict>
+</plist>

@@ -1,6 +1,6 @@
 #!/bin/bash
 # 체인이 **오늘 돌았는지**를 체인 밖에서 확인한다. 독립 launchd 잡이다
-# (com.giana.chain-watchdog.plist, 매일 14:00 KST).
+# (com.giana.chain-watchdog.plist, 매일 한국 시각 14:00 — §--scheduled).
 #
 # ── 왜 건강검진으로는 안 되는가 ────────────────────────────────────────────
 # health-check.sh 는 evening-chain.sh 의 한 단계다. 그래서 **체인이 통째로 안 돌면
@@ -30,7 +30,7 @@
 # 그 파일이 오래됐는지 본다 — **서로 감시한다.**
 #
 # 사용법:
-#   chain-watchdog.sh                # 평소 (launchd)
+#   chain-watchdog.sh --scheduled    # 평소 (launchd, 매시 00·30분 → 한국 14:00 에 하루 한 번)
 #   chain-watchdog.sh --dry-run      # 발송 없이 메시지만
 #   chain-watchdog.sh --now          # 재시도 없이 즉시 1회 (수동 확인용)
 #   chain-watchdog.sh 261023         # 특정 날짜를 소급 점검
@@ -46,9 +46,10 @@ WLOG="$LOG_DIR/watchdog.log"
 mkdir -p "$LOG_DIR"
 cd "$VAULT_DIR" || exit 0
 
-DRY=0; NOW=0; TARGET=""
+DRY=0; NOW=0; TARGET=""; SCHED=0
 for a in "$@"; do
   case "$a" in
+    --scheduled) SCHED=1 ;;
     --dry-run) DRY=1 ;;
     --now)     NOW=1 ;;
     [0-9][0-9][0-9][0-9][0-9][0-9]) TARGET="$a"; NOW=1 ;;
@@ -57,6 +58,16 @@ done
 
 TODAY="${TARGET:-$(TZ=Asia/Seoul date +%y%m%d)}"
 MD=$(TZ=Asia/Seoul date -j -f %y%m%d "$TODAY" +%-m/%-d 2>/dev/null || echo "$TODAY")
+
+# 한국 시각 14:00 에 하루 한 번(맥 시간대와 무관). plist 가 매시 00·30분에 `--scheduled` 로 부른다 —
+# launchd 는 현지 시각만 알아서, 시간대가 Asia/Dubai 로 바뀐 2026-12 하순부터 14:00 이 한국 19:00 이 됐다(§evening-chain.sh 한국 시각).
+if [ "$SCHED" = 1 ] && [ "$NOW" = 0 ]; then
+  [ "$((10#$(TZ=Asia/Seoul date +%H%M)))" -lt 1400 ] && exit 0
+  RAN_MARK="$LOG_DIR/.watchdog-ran-$TODAY"
+  [ -f "$RAN_MARK" ] && exit 0
+  touch "$RAN_MARK"
+  find "$LOG_DIR" -maxdepth 1 -name '.watchdog-ran-*' -mtime +7 -delete 2>/dev/null || true
+fi
 
 # 그날 체인이 끝까지 갔는지. **로그가 아니라 완주 표시를 본다** — "시작"은
 # 성공을 뜻하지 않는다(건강검진 설계 1번 규칙).

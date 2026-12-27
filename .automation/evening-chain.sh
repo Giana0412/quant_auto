@@ -64,7 +64,7 @@ fi
 
 VAULT_DIR="${VAULT_DIR:-$HOME/orca/projects/quant_auto}"
 LOG_DIR="$VAULT_DIR/.automation/logs"
-LOG_FILE="$LOG_DIR/$(date +%Y%m%d).log"
+LOG_FILE="$LOG_DIR/$(TZ=Asia/Seoul date +%Y%m%d).log"   # 한국 날짜 — 감시견·발송 확인이 한국 날짜 로그를 본다
 LOCK="$LOG_DIR/.evening-chain.lock"
 
 mkdir -p "$LOG_DIR"
